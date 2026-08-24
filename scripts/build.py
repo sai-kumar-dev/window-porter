@@ -5,8 +5,8 @@ import time
 import shutil
 import zipfile
 import hashlib
-import subprocess, sys
 from pathlib import Path
+from generate_manifest import generate_build_manifest
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
@@ -86,9 +86,8 @@ def main():
     for out in sorted(outputs):
         checksums.append(f"{hashlib.sha256(out.read_bytes()).hexdigest()}  {out.name}")
     (DIST / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    generate_build_manifest()
     return outputs
 
 if __name__ == "__main__":
     for p in main(): print(p)
-import subprocess, sys
-subprocess.check_call([sys.executable, "scripts/generate_manifest.py"], cwd=ROOT)

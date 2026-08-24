@@ -1,0 +1,12 @@
+# Window Porter v0.3.3 — Beta Reliability & Regression Guards
+
+This release adds comprehensive release-engineering guards to prevent future UI and packaging regressions.
+
+**Highlights:**
+- Dynamic TXT-import generator metadata (no longer hardcoded to v0.3.0).
+- Popup DOM-contract regression protection included in CI.
+- Manifest resource validation ensures bundled zips contain exactly the expected runtime files.
+- Corrected canonical reproducibility verification.
+- BUILD_MANIFEST generation is now strictly integrated and verified.
+- Additional release/security verification hardening.
+- No WPS format change, no permission increase, and no cloud/network behavior change.

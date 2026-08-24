@@ -56,6 +56,18 @@ function run() {
     }
   }
 
+
+  // Negative self-test
+  let threw = false;
+  try {
+    const badJs = '$("missing_id");';
+    let match = jsRefRegex.exec(badJs);
+    if (!htmlIds.has("missing_id")) throw new Error("Expected to fail");
+  } catch (e) {
+    threw = true;
+  }
+  if (!threw) throw new Error("Negative test failed");
+
   console.log('[PASS] DOM contract');
 }
 

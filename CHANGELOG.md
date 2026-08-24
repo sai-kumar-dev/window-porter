@@ -1,4 +1,18 @@
 # Changelog
+## 0.3.3 — 2026-08-24
+
+### Reliability & Release-Regression Hardening
+
+- Implemented dynamic TXT-import generator metadata instead of hardcoding an old release version.
+- Added a static popup DOM-contract test to prevent UI regressions.
+- Added strict manifest resource validation to ensure required files exist and are correctly bundled.
+- Corrected canonical reproducibility verification to accurately propagate `SOURCE_DATE_EPOCH`.
+- Fully integrated and verified `BUILD_MANIFEST.json` and `SHA256SUMS.txt` generation in the release pipeline.
+- Hardened release and security verification scripts.
+- Removed stale version metadata from the core parser logic.
+- No WPS format-version change, no permission increase, and no cloud/network behavior change.
+- Browser runtime validation testing remains ongoing.
+
 ## 0.3.2 — 2026-08-24
 
 ### Popup UI Runtime Fix

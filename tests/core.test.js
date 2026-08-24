@@ -82,4 +82,30 @@ assert.strictEqual(WP_CORE.validateSession({ format: "windowporter" }).ok, false
 assert.strictEqual(WP_CORE.validateSession({ format: "windowporter", formatVersion: 2, windows: [] }).ok, false); // unsupported version
 assert.strictEqual(WP_CORE.validateSession({ format: "windowporter", formatVersion: 1, windows: [{ tabs: [] }] }).ok, false); // missing ordinal
 
+
+// TXT generator metadata test
+const imported = WP_CORE.parseImportedFile(
+  "import.txt",
+  "https://example.com\n",
+  {
+    name: "Window Porter",
+    version: "9.9.9",
+    source: "txt-import-test",
+    platform: "test"
+  }
+);
+assert.strictEqual(imported.generator.name, "Window Porter");
+assert.strictEqual(imported.generator.version, "9.9.9");
+assert.strictEqual(imported.generator.source, "txt-import-test");
+assert.strictEqual(imported.generator.platform, "test");
+
+const importedDefault = WP_CORE.parseImportedFile(
+  "import.txt",
+  "https://example.com\n"
+);
+assert.ok(importedDefault.generator);
+assert.strictEqual(importedDefault.generator.version, "unknown");
+assert.strictEqual(importedDefault.generator.source, "txt-import");
+
 console.log("Window Porter core tests: PASS");
+

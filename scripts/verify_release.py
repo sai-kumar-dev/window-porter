@@ -25,6 +25,7 @@ def check_js_syntax():
     subprocess.check_call(["node", "--check", "popup.js"], cwd=ROOT, stdout=subprocess.DEVNULL)
     subprocess.check_call(["node", "--check", "core.js"], cwd=ROOT, stdout=subprocess.DEVNULL)
     subprocess.check_call(["node", "--check", "background.js"], cwd=ROOT, stdout=subprocess.DEVNULL)
+    subprocess.check_call(["node", "--check", "blocked.js"], cwd=ROOT, stdout=subprocess.DEVNULL)
 
 def check_wps_schema():
     json.loads((ROOT / "schemas/wps-v1.schema.json").read_text(encoding="utf-8"))
@@ -47,7 +48,7 @@ def check_manifest_resources():
         if "action" in data and "default_icon" in data["action"]:
             if isinstance(data["action"]["default_icon"], str): refs.append(data["action"]["default_icon"])
             else: refs.extend(data["action"]["default_icon"].values())
-        
+
         for ref in refs:
             if not (ROOT / ref).exists():
                 raise ValueError(f"Manifest {m} references missing resource: {ref}")
@@ -63,12 +64,12 @@ def check_version_consistency():
 def check_permissions():
     allowed_chromium = {"tabs", "tabGroups", "downloads", "storage", "alarms"}
     allowed_firefox_legacy = {"tabs", "downloads", "storage", "alarms"}
-    
+
     for m in ["manifest.json", "manifests/chromium.json", "manifests/firefox-full.json"]:
         p = set(json.loads((ROOT / m).read_text(encoding="utf-8")).get("permissions", []))
         if p != allowed_chromium:
             raise ValueError(f"Unexpected permissions in {m}: {p}")
-            
+
     m = "manifests/firefox-legacy.json"
     p = set(json.loads((ROOT / m).read_text(encoding="utf-8")).get("permissions", []))
     if p != allowed_firefox_legacy:
@@ -85,7 +86,7 @@ def check_network_calls():
     files = []
     for ext in ["*.js", "*.html"]:
         files.extend(ROOT.rglob(ext))
-    
+
     bad_patterns = [
         r"fetch\(", r"XMLHttpRequest", r"WebSocket", r"EventSource", r"navigator\.sendBeacon"
     ]
@@ -100,7 +101,7 @@ def check_remote_code():
     files = []
     for ext in ["*.js", "*.html"]:
         files.extend(ROOT.rglob(ext))
-    
+
     bad_patterns = [
         r"\beval\(", r"new\s+Function\(", r"setTimeout\s*\(\s*['\"]", r"setInterval\s*\(\s*['\"]",
         r"<script\s+src=['\"]http", r"import\s*\(\s*['\"]http"
@@ -113,7 +114,7 @@ def check_remote_code():
                 raise ValueError(f"Found {p} in {f.name}")
 
 def check_secret_scan():
-    secret_patterns = [r"-----BEGIN PRIVATE KEY-----", r"-----BEGIN RSA PRIVATE KEY-----", r"-----BEGIN PGP PRIVATE KEY-----"]
+    secret_patterns = [r"-----BEGIN PRIVATE KEY-----", r"-----BEGIN RSA PRIVATE KEY-----", r"-----BEGIN PGP PRIVATE KEY-----", r"-----BEGIN OPENSSH PRIVATE KEY-----"]
     for f in ROOT.rglob("*"):
         if f.is_dir(): continue
         if ".git" in f.parts: continue
@@ -139,7 +140,7 @@ def check_zip_integrity():
                 raise ValueError(f"Corrupt ZIP file {z.name}, bad file: {bad}")
             if "manifest.json" not in zf.namelist():
                 raise ValueError(f"manifest.json missing in {z.name}")
-            
+
             manifest_data = json.loads(zf.read("manifest.json").decode("utf-8"))
             refs = []
             if "action" in manifest_data and "default_popup" in manifest_data["action"]: refs.append(manifest_data["action"]["default_popup"])
@@ -147,17 +148,51 @@ def check_zip_integrity():
                 if "service_worker" in manifest_data["background"]: refs.append(manifest_data["background"]["service_worker"])
                 if "scripts" in manifest_data["background"]: refs.extend(manifest_data["background"]["scripts"])
             if "icons" in manifest_data: refs.extend(manifest_data["icons"].values())
-            
+            if "action" in manifest_data and "default_icon" in manifest_data["action"]:
+                if isinstance(manifest_data["action"]["default_icon"], str): refs.append(manifest_data["action"]["default_icon"])
+                else: refs.extend(manifest_data["action"]["default_icon"].values())
+
             for ref in refs:
                 if ref not in zf.namelist():
                     raise ValueError(f"Referenced resource {ref} missing in ZIP {z.name}")
 
+def check_release_notes():
+    pkg_ver = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    notes_file = ROOT / f"RELEASE_NOTES_v{pkg_ver}.md"
+    if not notes_file.exists():
+        raise ValueError(f"Release notes file {notes_file.name} is missing")
+
 def check_build_manifest():
     manifest_file = ROOT / "dist" / "BUILD_MANIFEST.json"
     if not manifest_file.exists():
-        return # allowed if not generated yet, but if present it must be consistent
+        raise ValueError("BUILD_MANIFEST.json is missing in dist directory")
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    sums = (ROOT / "dist" / "SHA256SUMS.txt").read_text(encoding="utf-8")
+    sums_file = ROOT / "dist" / "SHA256SUMS.txt"
+    if not sums_file.exists():
+        raise ValueError("SHA256SUMS.txt is missing in dist directory")
+    sums = sums_file.read_text(encoding="utf-8")
+    expected_zips = [
+        "WindowPorter-v{VERSION}-Chromium.zip",
+        "WindowPorter-v{VERSION}-Firefox-139plus-Full.zip",
+        "WindowPorter-v{VERSION}-Firefox-Legacy-ESR.zip"
+    ]
+    pkg_ver = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+    expected_zips = [z.format(VERSION=pkg_ver) for z in expected_zips]
+
+    artifact_names = [a["filename"] for a in manifest.get("artifacts", [])]
+    for z in expected_zips:
+        if z not in artifact_names:
+            raise ValueError(f"Expected ZIP {z} missing from BUILD_MANIFEST.json")
+        if z not in sums:
+            raise ValueError(f"Expected ZIP {z} missing from SHA256SUMS.txt")
+
+    if manifest.get("version") != pkg_ver:
+        raise ValueError("Manifest version does not match package.json version")
+    if not manifest.get("sourceCommit") or manifest.get("sourceCommit") == "unknown":
+        raise ValueError("BUILD_MANIFEST missing real sourceCommit")
+    if not manifest.get("sourceDateEpoch"):
+        raise ValueError("BUILD_MANIFEST missing sourceDateEpoch")
+
     for artifact in manifest.get("artifacts", []):
         filename = artifact["filename"]
         sha256 = artifact["sha256"]
@@ -178,6 +213,7 @@ def main():
         ("manifests", check_manifests),
         ("manifest resources", check_manifest_resources),
         ("version consistency", check_version_consistency),
+        ("current release-notes check", check_release_notes),
         ("permissions", check_permissions),
         ("host permissions", check_host_permissions),
         ("network guard", check_network_calls),
@@ -187,13 +223,13 @@ def main():
         ("ZIP integrity", check_zip_integrity),
         ("BUILD_MANIFEST", check_build_manifest)
     ]
-    
+
     all_pass = True
     print("Window Porter Release Verification\n")
     for name, func in steps:
         if not run_step(name, func):
             all_pass = False
-            
+
     if all_pass:
         print("\nRELEASE VERIFICATION: PASS")
         sys.exit(0)
