@@ -4,8 +4,19 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with open(ROOT/"package.json") as f:
         version = json.load(f)["version"]
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
-    epoch = subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT).decode().strip()
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        commit = "unknown"
+    
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        epoch = os.environ["SOURCE_DATE_EPOCH"]
+    else:
+        try:
+            epoch = subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
+        except Exception:
+            epoch = "1700000000"
+            
     manifest = {
         "project": "window-porter",
         "version": version,

@@ -1,4 +1,25 @@
 # Changelog
+## 0.3.2 — 2026-08-24
+
+### Popup UI Runtime Fix
+
+- Fixed a major runtime UI regression where `popup.js` expected UI elements that were missing from `popup.html`, causing the entire popup to crash on load.
+- Restored the missing save search, save filters, invert selection, restore inspector, selective restore controls, duplicate policy control, restore report, and safety snapshot controls.
+- This is the first runtime/UI regression discovered during public-beta testing.
+- No WPS format change, no permission increase, and no cloud/network behavior change.
+- Public beta remains pre-v1.
+
+## 0.3.1 — 2026-08-18
+
+### Reproducible Builds & Release Hardening
+
+- Implemented deterministic ZIP timestamps (`SOURCE_DATE_EPOCH`), stable file ordering, and normalized ZIP metadata to guarantee bit-for-bit reproducible builds.
+- Added a `verify_reproducible_build.py` checker.
+- Added a comprehensive `verify_release.py` verifier with CI security/release guards.
+- Ensured deterministic SHA-256 artifacts and integrated build provenance (`BUILD_MANIFEST.json`).
+- Added additional fixtures and test coverage.
+- No intentional browser-runtime behavior change.
+
 
 ## 0.3.0 — 2026-08-18
 
@@ -54,7 +75,6 @@ Public beta release.
 - WPS format specification and JSON schema.
 - Compatibility, architecture, support, roadmap, and contributing documentation.
 - GitHub issue/PR templates and CI workflow.
-- Deterministic multi-browser release build script and SHA-256 output.
 
 ### Privacy model
 

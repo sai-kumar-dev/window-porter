@@ -1,9 +1,9 @@
 {
   "name": "window-porter",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "Portable local-only browser window snapshots",
   "scripts": {
-    "test": "node tests/core.test.js && node --check core.js && node --check background.js && node --check popup.js && node --check blocked.js"
+    "test": "node tests/core.test.js && node tests/popup-contract.test.js && node --check core.js && node --check background.js && node --check popup.js && node --check blocked.js"
   }
 }

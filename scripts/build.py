@@ -5,7 +5,7 @@ import time
 import shutil
 import zipfile
 import hashlib
-import subprocess
+import subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,3 +90,5 @@ def main():
 
 if __name__ == "__main__":
     for p in main(): print(p)
+import subprocess, sys
+subprocess.check_call([sys.executable, "scripts/generate_manifest.py"], cwd=ROOT)

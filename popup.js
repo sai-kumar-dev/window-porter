@@ -333,7 +333,7 @@ sessionFile.addEventListener("change", async () => {
   if (!file) { fileSummary.textContent = "Nothing selected"; restoreBadge.textContent = "no file"; return; }
   try {
     const text = await file.text();
-    const parsed = WP_CORE.parseImportedFile(file.name, text);
+    const parsed = WP_CORE.parseImportedFile(file.name, text, { version: api.runtime.getManifest().version });
     const validation = WP_CORE.validateSession(parsed);
     if (!validation.ok) throw new Error(validation.errors.join(" "));
     setImportedSession(parsed, file.name);

@@ -3,38 +3,62 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def build_in_dir(tmpdir: Path):
+def build_in_dir(tmpdir: Path, epoch: str):
     if tmpdir.exists():
         shutil.rmtree(tmpdir)
     shutil.copytree(ROOT, tmpdir, ignore=shutil.ignore_patterns("dist", ".git", "__pycache__", "*.pyc"))
-    subprocess.check_call(["python3", "scripts/build.py"], cwd=tmpdir)
+    env = os.environ.copy()
+    env["SOURCE_DATE_EPOCH"] = epoch
+    subprocess.check_call([sys.executable, "scripts/build.py"], cwd=tmpdir, env=env, stdout=subprocess.DEVNULL)
     
     checksums = {}
     for p in (tmpdir / "dist").glob("*.zip"):
         checksums[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
     return checksums
 
+def build_in_place(epoch: str):
+    env = os.environ.copy()
+    env["SOURCE_DATE_EPOCH"] = epoch
+    subprocess.check_call([sys.executable, "scripts/build.py"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL)
+    checksums = {}
+    for p in (ROOT / "dist").glob("*.zip"):
+        checksums[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return checksums
+
 def main():
+    try:
+        epoch = subprocess.check_output(["git", "log", "-1", "--format=%ct"], cwd=ROOT).decode().strip()
+    except Exception:
+        epoch = "1700000000"
+    
+    print(f"Canonical SOURCE_DATE_EPOCH: {epoch}")
+    
     tmp_a = ROOT.parent / "build_a_test"
     tmp_b = ROOT.parent / "build_b_test"
     
-    print("Building A...")
-    hashes_a = build_in_dir(tmp_a)
-    print("Building B...")
-    hashes_b = build_in_dir(tmp_b)
+    print("Building A (isolated)...")
+    hashes_a = build_in_dir(tmp_a, epoch)
+    print("Building B (isolated)...")
+    hashes_b = build_in_dir(tmp_b, epoch)
+    print("Building checkout (in-place)...")
+    hashes_c = build_in_place(epoch)
     
     shutil.rmtree(tmp_a)
     shutil.rmtree(tmp_b)
     
     all_pass = True
-    for name in hashes_a:
-        print(f"{name}:")
-        if hashes_a[name] == hashes_b.get(name):
-            print("PASS — identical\n")
+    for name in hashes_c:
+        ha = hashes_a.get(name)
+        hb = hashes_b.get(name)
+        hc = hashes_c.get(name)
+        
+        if hc == ha and hc == hb:
+            print(f"{name}: PASS — identical ({hc})")
         else:
-            print("FAIL")
-            print(f"Build A: {hashes_a[name]}")
-            print(f"Build B: {hashes_b.get(name)}\n")
+            print(f"{name}: FAIL")
+            print(f"Checkout SHA: {hc}")
+            print(f"Build A SHA : {ha}")
+            print(f"Build B SHA : {hb}")
             all_pass = False
             
     if not all_pass:

@@ -14,7 +14,7 @@ Chrome / Edge / Brave / Vivaldi / Opera
              Firefox
 ```
 
-> Public beta: **v0.3.0**. WPS format version: **1**.
+> Public beta: **v0.3.x**. WPS format version: **1**.
 
 ## Why Window Porter?
 
@@ -29,7 +29,7 @@ Use it to:
 - restore only part of a saved session
 - keep a human-readable TXT/HTML fallback next to the structured session
 
-## Highlights in v0.3.0
+## Highlights in v0.3.x
 
 ### Save
 
@@ -276,7 +276,7 @@ The CI workflow validates core tests, JSON files, and release builds on pushes a
 
 ## Status and roadmap
 
-v0.3.0 is a **public beta**. The focus before v1.0 is field testing and portability reliability, not feature bloat.
+v0.3.x is a **public beta**. The focus before v1.0 is field testing and portability reliability, not feature bloat.
 
 See [ROADMAP.md](ROADMAP.md).
 
