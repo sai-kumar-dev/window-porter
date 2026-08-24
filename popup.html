@@ -37,11 +37,22 @@
       </label>
 
       <div id="selectionPanel" class="selection-panel hidden">
+        <div class="search-row">
+          <input id="saveSearch" class="search" placeholder="Search tabs...">
+          <select id="saveFilter" class="filter">
+            <option value="all">All</option>
+            <option value="pinned">Pinned</option>
+            <option value="grouped">Grouped</option>
+            <option value="ungrouped">Ungrouped</option>
+            <option value="selected">Selected</option>
+          </select>
+        </div>
         <div class="selection-toolbar">
           <strong id="selectionCount">0 selected</strong>
           <span>
             <button id="selectAll" class="mini" type="button">All</button>
             <button id="clearAll" class="mini" type="button">None</button>
+            <button id="invertSave" class="mini" type="button">Invert</button>
             <button id="toggleDetails" class="mini" type="button">Collapse</button>
           </span>
         </div>
@@ -68,6 +79,49 @@
         <input id="sessionFile" type="file" accept=".json,.txt,application/json,text/plain">
       </label>
 
+      <div id="inspectPanel" class="hidden">
+        <div class="section-title">
+          <h3 id="restoreBadge" class="compat-good" style="margin: 8px 0 0; font-size: 13px;"></h3>
+        </div>
+        <div id="sessionMeta" class="meta-grid"></div>
+        <div id="compatibilityBox" class="compat-box"></div>
+
+        <label class="feature-toggle compact-toggle">
+          <span>
+            <strong>Choose groups / tabs</strong>
+            <small>Off = restore everything</small>
+          </span>
+          <input id="restoreSelectionToggle" type="checkbox" class="switch">
+        </label>
+
+        <div class="selection-panel">
+          <div class="search-row">
+            <input id="restoreSearch" class="search" placeholder="Search tabs...">
+            <select id="restoreFilter" class="filter">
+              <option value="all">All</option>
+              <option value="pinned">Pinned</option>
+              <option value="grouped">Grouped</option>
+              <option value="ungrouped">Ungrouped</option>
+              <option value="selected">Selected</option>
+            </select>
+          </div>
+          <div class="selection-toolbar">
+            <strong id="restoreSelectionCount">0 selected</strong>
+            <span>
+              <button id="restoreAll" class="mini" type="button">All</button>
+              <button id="restoreNone" class="mini" type="button">None</button>
+              <button id="invertRestore" class="mini" type="button">Invert</button>
+              <button id="toggleRestoreDetails" class="mini" type="button">Collapse</button>
+            </span>
+          </div>
+          <div id="restoreTree" class="selection-tree"></div>
+        </div>
+        <div class="inline-actions">
+          <button id="exportImportedTxt" class="mini wide" type="button">Export TXT</button>
+          <button id="exportImportedHtml" class="mini wide" type="button">Export HTML</button>
+        </div>
+      </div>
+
       <div class="radio-stack" role="radiogroup" aria-label="Restore mode">
         <label><input type="radio" name="restoreMode" value="new-window" checked> New window</label>
         <label><input type="radio" name="restoreMode" value="append-current"> Append to current window</label>
@@ -75,11 +129,56 @@
       </div>
 
       <div class="checks vertical">
-        <label><input id="skipDuplicates" type="checkbox"> Skip URLs already open <span class="muted">(append/replace)</span></label>
+        <label class="field small-field" style="display:flex; align-items:center; gap: 8px;">
+          <span>Duplicate URLs</span>
+          <select id="duplicatePolicy">
+            <option value="keep">Keep all</option>
+            <option value="skip">Skip existing</option>
+            <option value="reuse">Reuse existing tab</option>
+          </select>
+        </label>
         <label><input id="restoreGeometry" type="checkbox"> Restore saved window size/position <span class="muted">(same-display setups)</span></label>
       </div>
 
       <button id="restoreButton" class="secondary" disabled>Restore session</button>
+    </section>
+    
+    <section id="reportPanel" class="card hidden">
+      <h2>Restore Report</h2>
+      <div id="reportSummary" class="report-grid"></div>
+      <div id="reportWarnings" class="warning-list"></div>
+      <button id="exportReport" class="secondary" style="margin-top: 10px;">Export Report</button>
+    </section>
+
+    <section class="card">
+      <div class="section-title" style="margin: 0;">
+        <h2>Safety Snapshots</h2>
+        <span id="safetySummary" class="compat-warn" style="font-size: 10px;"></span>
+      </div>
+      <div class="safety-body">
+        <label class="feature-toggle compact-toggle">
+          <span>
+            <strong>Enable snapshots</strong>
+            <small>Auto-saves background backups</small>
+          </span>
+          <input id="safetyEnabled" type="checkbox" class="switch">
+        </label>
+        <div class="settings-grid">
+          <label class="field">
+            <span>Interval (minutes)</span>
+            <input id="safetyInterval" type="number" min="1">
+          </label>
+          <label class="field">
+            <span>Keep versions</span>
+            <input id="safetyKeep" type="number" min="1">
+          </label>
+        </div>
+        <div class="compat-box" id="latestSafety" style="margin: 10px 0;"></div>
+        <div class="inline-actions">
+          <button id="snapshotNow" class="secondary" type="button">Snapshot now</button>
+          <button id="restoreLatest" class="secondary" type="button" disabled>Inspect latest</button>
+        </div>
+      </div>
     </section>
 
     <section id="statusBox" class="status hidden" aria-live="polite"></section>
