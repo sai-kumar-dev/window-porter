@@ -18,12 +18,10 @@ function run() {
 
   const duplicates = [...htmlIds.entries()].filter(([id, count]) => count > 1).map(([id]) => id);
   if (duplicates.length > 0) {
-    throw new Error(`Duplicate HTML IDs in popup.html: ${duplicates.join(', ')}`);
+    throw new Error("Duplicate HTML IDs in popup.html: " + duplicates.join(', '));
   }
 
   // Extract referenced IDs from popup.js
-  // pattern 1: $("...")
-  // pattern 2: document.getElementById("...")
   const jsRefRegex = /(?:\$\(|document\.getElementById\()\s*["']([^"']+)["']\s*\)/g;
   const jsIds = new Set();
   while ((match = jsRefRegex.exec(popupJs)) !== null) {
@@ -38,37 +36,49 @@ function run() {
   }
 
   if (missing.length > 0) {
-    throw new Error(`Missing popup DOM element: popup.js references ID(s) ${missing.join(', ')} but popup.html does not define them.`);
+    throw new Error("Missing popup DOM element: popup.js references ID(s) " + missing.join(', ') + " but popup.html does not define them.");
   }
 
-  // Also check if scripts referenced in popup.html exist
   const srcRegex = /<script\s+src="([^"]+)"/g;
   while ((match = srcRegex.exec(popupHtml)) !== null) {
     if (!fs.existsSync(path.join(root, match[1]))) {
-      throw new Error(`Missing script: popup.html references ${match[1]} but file does not exist.`);
+      throw new Error("Missing script: popup.html references " + match[1] + " but file does not exist.");
     }
   }
   
   const cssRegex = /<link\s+rel="stylesheet"\s+href="([^"]+)"/g;
   while ((match = cssRegex.exec(popupHtml)) !== null) {
     if (!fs.existsSync(path.join(root, match[1]))) {
-      throw new Error(`Missing stylesheet: popup.html references ${match[1]} but file does not exist.`);
+      throw new Error("Missing stylesheet: popup.html references " + match[1] + " but file does not exist.");
     }
   }
 
-
-  // Negative self-test
   let threw = false;
   try {
     const badJs = '$("missing_id");';
-    let match = jsRefRegex.exec(badJs);
+    let match2 = jsRefRegex.exec(badJs);
     if (!htmlIds.has("missing_id")) throw new Error("Expected to fail");
   } catch (e) {
     threw = true;
   }
   if (!threw) throw new Error("Negative test failed");
 
+  // Check duplicate policy enum consistency
+  const duplicatePolicyMatch = popupHtml.match(/<select id="duplicatePolicy">([\s\S]*?)<\/select>/);
+  const optionRegex = /<option value="([^"]+)">/g;
+  let optionMatch2;
+  const uiOptions = new Set();
+  while ((optionMatch2 = optionRegex.exec(duplicatePolicyMatch[1])) !== null) {
+    uiOptions.add(optionMatch2[1]);
+  }
+
+  const coreJs = fs.readFileSync(path.join(root, 'core.js'), 'utf8');
+  for (const opt of uiOptions) {
+    if (!coreJs.includes('duplicatePolicy === "' + opt + '"') && !coreJs.includes('duplicatePolicy !== "' + opt + '"')) {
+      throw new Error("Enum mismatch: " + opt + " is in popup.html but not handled in core.js planner");
+    }
+  }
+
   console.log('[PASS] DOM contract');
 }
-
 run();

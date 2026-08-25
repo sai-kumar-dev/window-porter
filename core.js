@@ -195,52 +195,279 @@
   }
 
   function sessionFromTxt(text, name = "Imported URLs", generator = {}) {
-    const urls = String(text || "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith("#"));
+    const lines = String(text || "").split(/\r?\n/).map(line => line.trim());
+    
+    let isV2 = false;
+    if (lines[0] === "# Window Porter URL List v2") {
+      isV2 = true;
+    }
 
-    if (!urls.length) {
+    const windows = [];
+    let currentWindow = null;
+    let urlCount = 0;
+
+    for (const line of lines) {
+      if (!line) continue;
+      
+      if (line.startsWith("# wp-window:") && isV2) {
+        if (currentWindow && currentWindow.length > 0) windows.push(currentWindow);
+        currentWindow = [];
+        continue;
+      }
+      
+      if (line.startsWith("#")) continue;
+
+      if (!currentWindow) currentWindow = [];
+      currentWindow.push(line);
+      urlCount++;
+    }
+    
+    if (currentWindow && currentWindow.length > 0) {
+      windows.push(currentWindow);
+    }
+
+    if (urlCount === 0) {
       throw new Error("The TXT file contains no URLs.");
     }
-    if (urls.length > MAX_TABS) {
-      throw new Error(`The TXT file contains ${urls.length} URLs; the safety limit is ${MAX_TABS}.`);
+    if (urlCount > MAX_TABS) {
+      throw new Error(`The TXT file contains ${urlCount} URLs; the safety limit is ${MAX_TABS}.`);
     }
+
+    const windowsObjs = windows.map((winUrls, wi) => ({
+      ordinal: wi,
+      state: "normal",
+      focused: wi === 0,
+      incognito: false,
+      bounds: null,
+      groups: [],
+      tabs: winUrls.map((url, i) => ({
+        position: i,
+        url,
+        title: url,
+        pinned: false,
+        active: i === 0,
+        muted: false,
+        group: null
+      }))
+    }));
 
     return {
       format: FORMAT,
       formatVersion: FORMAT_VERSION,
       createdAt: new Date().toISOString(),
       name,
-      scope: "current-window",
+      scope: windowsObjs.length > 1 ? "session" : "current-window",
       generator: Object.assign({
         name: "Window Porter",
         version: "unknown",
         source: "txt-import"
       }, generator),
-      windows: [
-        {
-          ordinal: 0,
-          state: "normal",
-          focused: true,
-          incognito: false,
-          bounds: null,
-          groups: [],
-          tabs: urls.map((url, index) => ({
-            position: index,
-            url,
-            title: "",
-            pinned: false,
-            active: index === 0,
-            muted: false,
-            group: null
-          }))
-        }
-      ]
+      windows: windowsObjs
     };
   }
 
-  function parseImportedFile(filename, text, generator = {}) {
+  
+  function classifyUrl(url) {
+    if (!url) return { class: "BLANK", key: "" };
+    
+    try {
+      const u = new URL(url);
+      const isNewTab = (u.protocol === "chrome:" && (u.hostname === "newtab" || u.pathname.includes("newtab"))) ||
+                       (u.protocol === "edge:" && (u.hostname === "newtab" || u.pathname.includes("newtab"))) ||
+                       (u.protocol === "about:" && (u.pathname === "newtab" || u.pathname.includes("newtab"))) ||
+                       (u.protocol === "brave:" && (u.hostname === "newtab" || u.pathname.includes("newtab")));
+      if (isNewTab) return { class: "NEW_TAB", key: "newtab" };
+      if (u.protocol === "about:" && u.pathname === "blank") return { class: "BLANK", key: "blank" };
+
+      if (['javascript:', 'data:', 'blob:'].includes(u.protocol) || !['http:', 'https:'].includes(u.protocol)) {
+        return { class: "RESTRICTED", key: url };
+      }
+      return { class: "NORMAL", key: url };
+    } catch (e) {
+      return { class: "RESTRICTED", key: url };
+    }
+  }
+
+  function windowSimilarity(savedWindow, liveWindow) {
+    const savedKeys = (savedWindow.tabs || []).map(t => classifyUrl(t.url));
+    const liveKeys = (liveWindow.tabs || []).map(t => classifyUrl(t.url));
+    
+    const liveCounts = {};
+    for (const k of liveKeys) {
+       const id = k.class + "||" + k.key;
+       liveCounts[id] = (liveCounts[id] || 0) + 1;
+    }
+    
+    let matchedWeight = 0;
+    let savedWeight = 0;
+    
+    for (const k of savedKeys) {
+      const id = k.class + "||" + k.key;
+      let w = 1.0;
+      if (k.class === "NEW_TAB" || k.class === "BLANK") w = 0.5;
+      savedWeight += w;
+      if (liveCounts[id] > 0) {
+        liveCounts[id]--;
+        matchedWeight += w;
+      }
+    }
+    
+    let liveWeight = 0;
+    for (const k of liveKeys) {
+      let w = 1.0;
+      if (k.class === "NEW_TAB" || k.class === "BLANK") w = 0.5;
+      liveWeight += w;
+    }
+    
+    if (savedWeight === 0 && liveWeight === 0) return 1.0;
+    if (savedWeight === 0 || liveWeight === 0) return 0.0;
+    
+    const onlySavedNewTab = savedKeys.length > 0 && savedKeys.every(k => k.class === "NEW_TAB");
+    const onlyLiveNewTab = liveKeys.length > 0 && liveKeys.every(k => k.class === "NEW_TAB");
+    if (onlySavedNewTab && onlyLiveNewTab) return 1.0;
+    
+    const savedCoverage = matchedWeight / savedWeight;
+    const liveCoverage = matchedWeight / liveWeight;
+    
+    return 0.75 * savedCoverage + 0.25 * liveCoverage;
+  }
+
+  function buildRestorePlan(savedWindows, liveWindows, mode, duplicatePolicy, currentLiveWindowId) {
+    const plan = {
+      timestamp: Date.now(),
+      mode,
+      duplicatePolicy,
+      windows: [],
+      needsReplan: false
+    };
+    
+    const matrix = [];
+    for (let i = 0; i < savedWindows.length; i++) {
+      const row = [];
+      for (let j = 0; j < liveWindows.length; j++) {
+         row.push(windowSimilarity(savedWindows[i], liveWindows[j]));
+      }
+      matrix.push(row);
+    }
+    
+    const assignedLive = new Set();
+    const assignedSaved = new Set();
+    const mapping = new Map(); 
+    const ambiguousSaved = new Set();
+    
+    if (mode !== "new-window") {
+      while (true) {
+        let bestScore = -1;
+        let bestS = -1;
+        let bestL = -1;
+        
+        for (let s = 0; s < savedWindows.length; s++) {
+          if (assignedSaved.has(s) || ambiguousSaved.has(s)) continue;
+          for (let l = 0; l < liveWindows.length; l++) {
+            if (assignedLive.has(l)) continue;
+            const score = matrix[s][l];
+            if (score > bestScore) {
+               bestScore = score;
+               bestS = s;
+               bestL = l;
+            }
+          }
+        }
+        
+        if (bestScore > 0.35) {
+          let ambiguous = false;
+          let ambiguousList = [bestS];
+          for (let s = 0; s < savedWindows.length; s++) {
+             if (s !== bestS && !assignedSaved.has(s) && Math.abs(matrix[s][bestL] - bestScore) < 0.08) {
+                ambiguous = true;
+                ambiguousList.push(s);
+             }
+          }
+          if (ambiguous) {
+             for (const s of ambiguousList) {
+               ambiguousSaved.add(s);
+             }
+          } else {
+             mapping.set(bestS, bestL);
+             assignedSaved.add(bestS);
+             assignedLive.add(bestL);
+          }
+        } else {
+          break;
+        }
+      }
+    }
+    
+    for (let swi = 0; swi < savedWindows.length; swi++) {
+      const savedWin = savedWindows[swi];
+      let targetId = "new";
+      let targetType = "new";
+      let lowConfidence = false;
+      let ambiguous = false;
+      
+      if (mode !== "new-window") {
+        if (mapping.has(swi)) {
+           targetId = liveWindows[mapping.get(swi)].id;
+           targetType = "existing";
+        } else {
+           if (ambiguousSaved.has(swi)) {
+              ambiguous = true;
+           } else {
+              lowConfidence = true;
+           }
+        }
+      }
+      
+      let created = 0;
+      let reused = 0;
+      let skipped = 0;
+      const tabActions = [];
+      const liveCounts = {};
+      
+      let targetWin = targetId !== "new" ? liveWindows.find(w => w.id === targetId) : null;
+      
+      if (targetWin) {
+        for (const t of targetWin.tabs || []) {
+          const id = classifyUrl(t.url).class + "||" + classifyUrl(t.url).key;
+          if (!liveCounts[id]) liveCounts[id] = [];
+          liveCounts[id].push(t);
+        }
+      }
+      
+      for (const st of savedWin.tabs || []) {
+        const id = classifyUrl(st.url).class + "||" + classifyUrl(st.url).key;
+        if (targetWin && liveCounts[id] && liveCounts[id].length > 0 && duplicatePolicy !== "create-all") {
+          const matchTab = liveCounts[id].shift();
+          if (duplicatePolicy === "reuse") {
+            reused++;
+            tabActions.push({ action: "reuse", savedTab: st, liveTabId: matchTab.id });
+          } else if (duplicatePolicy === "skip") {
+            skipped++;
+            tabActions.push({ action: "skip", savedTab: st, liveTabId: matchTab.id });
+          }
+        } else {
+          created++;
+          tabActions.push({ action: "create", savedTab: st });
+        }
+      }
+      
+      plan.windows.push({
+        savedWindowOrdinal: savedWin.ordinal,
+        targetId,
+        targetType,
+        score: mapping.has(swi) ? matrix[swi][mapping.get(swi)] : 0,
+        lowConfidence,
+        ambiguous,
+        created,
+        reused,
+        skipped,
+        tabActions
+      });
+    }
+    
+    return plan;
+  }
+function parseImportedFile(filename, text, generator = {}) {
     const lower = String(filename || "").toLowerCase();
     if (lower.endsWith(".txt")) {
       return sessionFromTxt(text, cleanFilenamePart(filename.replace(/\.txt$/i, "")), generator);
@@ -260,13 +487,15 @@
   }
 
   function toTxt(session) {
-    const lines = [];
-    for (const win of session.windows || []) {
+    const lines = ["# Window Porter URL List v2"];
+    (session.windows || []).forEach((win, i) => {
+      lines.push("");
+      lines.push(`# wp-window:${i + 1}`);
       for (const tab of win.tabs || []) {
         if (tab.url) lines.push(tab.url);
       }
-    }
-    return `${lines.join("\n")}\n`;
+    });
+    return lines.join("\n") + "\n";
   }
 
   function toHtml(session) {
@@ -403,6 +632,9 @@ ${blocks.join("\n")}
     parseImportedFile,
     toTxt,
     toHtml,
+    classifyUrl,
+    windowSimilarity,
+    buildRestorePlan,
     tabRef,
     subsetSession,
     sessionMeta

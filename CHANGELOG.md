@@ -1,3 +1,11 @@
+## [0.3.4] - 2026-08-25
+### Fixed
+- TXT flattening: Window Porter v2 TXT preserves window boundaries.
+- Current-window mapping: Replaced blind saved-window 0 mapping with smart similarity-based planner.
+- Duplicate policy UI: Fixed enum mismatch between UI and background logic.
+- New Tab handling: Safely maps native New Tab pages across browsers (Chrome <-> Firefox <-> Edge).
+- Replace Current: Create-before-delete safety guarantees maintained with explicit Skip/Reuse handling.
+
 # Changelog
 ## 0.3.3 — 2026-08-24
 

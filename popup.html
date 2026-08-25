@@ -132,9 +132,9 @@
         <label class="field small-field" style="display:flex; align-items:center; gap: 8px;">
           <span>Duplicate URLs</span>
           <select id="duplicatePolicy">
-            <option value="keep">Keep all</option>
-            <option value="skip">Skip existing</option>
-            <option value="reuse">Reuse existing tab</option>
+            <option value="reuse">Reuse matching tabs</option>
+            <option value="skip">Skip matching tabs</option>
+            <option value="create-all">Create all</option>
           </select>
         </label>
         <label><input id="restoreGeometry" type="checkbox"> Restore saved window size/position <span class="muted">(same-display setups)</span></label>
@@ -173,7 +173,7 @@
             <input id="safetyKeep" type="number" min="1">
           </label>
         </div>
-        <div class="compat-box" id="latestSafety" style="margin: 10px 0;"></div>
+        <div class="compat-box" id="latestSafety" style="margin: 10px 0;"></div>\n        <div id="snapshotListContainer" style="margin-top: 10px;"></div>
         <div class="inline-actions">
           <button id="snapshotNow" class="secondary" type="button">Snapshot now</button>
           <button id="restoreLatest" class="secondary" type="button" disabled>Inspect latest</button>

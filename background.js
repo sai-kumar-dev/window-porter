@@ -209,7 +209,12 @@ async function captureSession({ scope = "current-window", name = "", privacyClea
     createdAt: new Date().toISOString(),
     name: String(name || "").trim() || (scope === "all-windows" ? "All-Windows" : "Window"),
     scope,
-    generator: { name: "Window Porter", version: manifest.version, platform: currentPlatform() },
+    generator: {
+      name: "Window Porter",
+      version: api.runtime.getManifest().version,
+      platform: typeof browser !== "undefined" ? "firefox" : "chromium",
+      browser: detectBrowser()
+    },
     privacyClean: Boolean(privacyClean),
     selection: selectedTabIds ? { mode: "custom", tabCount: selectedTabIds.length } : { mode: "all" },
     windows: captured
@@ -561,7 +566,14 @@ async function safetySummary() {
   return {
     settings,
     count: snapshots.length,
-    latest: snapshots.length ? { id: snapshots[0].id, createdAt: snapshots[0].createdAt, reason: snapshots[0].reason, meta: WP_CORE.sessionMeta(snapshots[0].session) } : null
+    latest: snapshots.length ? { id: snapshots[0].id, createdAt: snapshots[0].createdAt, reason: snapshots[0].reason, meta: WP_CORE.sessionMeta(snapshots[0].session) } : null,
+    snapshots: snapshots.map(s => ({
+       id: s.id, 
+       createdAt: s.createdAt, 
+       reason: s.reason, 
+       meta: WP_CORE.sessionMeta(s.session),
+       generator: s.session.generator || null
+    }))
   };
 }
 
@@ -618,6 +630,8 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "WP_GET_CAPABILITIES": return { ok: true, capabilities: await getCapabilities() };
       case "WP_EXPORT": return exportSession(message.options || {});
       case "WP_RESTORE": return restoreSession(message.session, message.options || {});
+      case "WP_PREVIEW_RESTORE": return previewRestore(message.session, message.options || {});
+      case "WP_EXECUTE_PLAN": return executeRestorePlan(message.session, message.plan, message.options || {});
       case "WP_DOWNLOAD_TEXT": return { ok: true, downloadId: await downloadText(message.filename, message.mime || "text/plain", message.content || "") };
       case "WP_GET_SETTINGS": return { ok: true, settings: await getSettings() };
       case "WP_UPDATE_SETTINGS": return { ok: true, settings: await updateSettings(message.settings || {}) };

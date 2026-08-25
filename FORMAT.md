@@ -62,3 +62,21 @@ A window may contain:
 - `group` (`null` or a local group ID)
 
 The machine-readable schema is `schemas/wps-v1.schema.json`.
+
+
+## TXT Fallback (Window Porter URL List v2)
+
+For human-readable fallback, Window Porter supports exporting to `.urls.txt`. 
+This is not a full-fidelity format, but it preserves window boundaries.
+
+Example:
+```text
+# Window Porter URL List v2
+
+# wp-window:1
+https://example.com/a
+
+# wp-window:2
+https://example.com/b
+```
+Generic TXT files are still imported as a single window.

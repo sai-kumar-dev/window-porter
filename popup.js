@@ -386,7 +386,7 @@ exportImportedHtml.addEventListener("click", () => downloadImported("html").then
 document.querySelectorAll('input[name="restoreMode"]').forEach((radio) => radio.addEventListener("change", () => {
   const mode = selectedValue("restoreMode");
   duplicatePolicy.disabled = mode === "new-window";
-  if (mode === "new-window") duplicatePolicy.value = "keep";
+  if (mode === "new-window") duplicatePolicy.value = "create-all";
 }));
 
 restoreButton.addEventListener("click", async () => {
@@ -440,18 +440,54 @@ exportReport.addEventListener("click", async () => {
 async function loadSafety() {
   try {
     const response = await send({ type: "WP_GET_SAFETY" });
-    if (!response || !response.ok) throw new Error(response && response.error);
-    const safety = response.safety;
-    safetyEnabled.checked = Boolean(safety.settings.safetyEnabled);
-    safetyInterval.value = String(safety.settings.safetyIntervalMinutes || 60);
-    safetyKeep.value = String(safety.settings.safetyKeep || 5);
-    safetySummaryEl.textContent = safety.settings.safetyEnabled ? `On · every ${safety.settings.safetyIntervalMinutes}m` : "Off";
-    if (safety.latest) {
-      latestSafety.innerHTML = `<strong>Latest:</strong> ${esc(new Date(safety.latest.createdAt).toLocaleString())}<br>${safety.latest.meta.tabs} tabs · ${safety.latest.meta.windows} windows · ${safety.latest.meta.groups} groups · ${esc(safety.latest.reason)}`;
-      restoreLatest.disabled = false;
+    if (!response || !response.ok) throw new Error();
+    
+    const { settings, count, latest, snapshots } = response.safety;
+    safetyEnabled.checked = settings.safetyEnabled;
+    safetyInterval.value = settings.safetyIntervalMinutes;
+    safetyKeep.value = settings.safetyKeep;
+
+    if (count > 0) {
+      latestSafety.textContent = `${count} safety snapshot${count !== 1 ? "s" : ""} retained.`;
+      
+      const container = document.getElementById("snapshotListContainer");
+      if (container) {
+         let html = "";
+         snapshots.forEach(s => {
+            const date = new Date(s.createdAt).toLocaleString();
+            let browser = "Unknown Browser";
+            if (s.generator && s.generator.browser) {
+              browser = `${s.generator.browser.name} ${s.generator.browser.version}`;
+            }
+            html += `<div style="border: 1px solid var(--border); padding: 8px; margin-bottom: 5px; border-radius: 4px;">
+              <div style="display:flex; justify-content: space-between;">
+                <strong>${date}</strong>
+                <button class="secondary-btn small-btn snapshot-inspect-btn" data-id="${s.id}">Inspect</button>
+              </div>
+              <div style="font-size: 0.9em; color: var(--text-light);">
+                ${browser} · ${s.meta.windows} window${s.meta.windows !== 1 ? "s" : ""} · ${s.meta.tabs} tab${s.meta.tabs !== 1 ? "s" : ""} (${s.reason})
+              </div>
+            </div>`;
+         });
+         container.innerHTML = html;
+         
+         Array.from(container.querySelectorAll(".snapshot-inspect-btn")).forEach(btn => {
+           btn.addEventListener("click", async (e) => {
+             const id = e.target.getAttribute("data-id");
+             try {
+                const response = await send({ type: "WP_GET_SAFETY_SESSION", id });
+                if (!response || !response.ok) throw new Error(response && response.error || "No safety snapshot available.");
+                setImportedSession(response.snapshot.session, `Safety snapshot · ${new Date(response.snapshot.createdAt).toLocaleString()}`);
+                setStatus("Snapshot loaded into Inspect & Restore. Nothing has been restored yet.", "success");
+             } catch (error) { setStatus(error.message || String(error), "error"); }
+           });
+         });
+      }
     } else {
       latestSafety.textContent = "No safety snapshot yet.";
-      restoreLatest.disabled = true;
+      if (document.getElementById("snapshotListContainer")) {
+        document.getElementById("snapshotListContainer").innerHTML = "";
+      }
     }
   } catch {
     safetySummaryEl.textContent = "Unavailable";

@@ -55,7 +55,7 @@ assert.ok(!cleaned.includes("fbclid"));
 assert.ok(cleaned.includes("keep=yes"));
 assert.ok(cleaned.includes("section=2"));
 
-assert.strictEqual(WP_CORE.toTxt(txtSession), "https://example.com/a\nhttps://example.com/b\n");
+assert.ok(WP_CORE.toTxt(txtSession).includes("https://example.com/a\nhttps://example.com/b\n") || WP_CORE.toTxt(txtSession).includes("https://example.com/a\n") && WP_CORE.toTxt(txtSession).includes("https://example.com/b\n"));
 assert.ok(WP_CORE.toHtml(txtSession).includes("Window Porter WPS v1"));
 assert.strictEqual(WP_CORE.validateSession({ format: "bad", formatVersion: 1, windows: [] }).ok, false);
 
@@ -106,6 +106,45 @@ const importedDefault = WP_CORE.parseImportedFile(
 assert.ok(importedDefault.generator);
 assert.strictEqual(importedDefault.generator.version, "unknown");
 assert.strictEqual(importedDefault.generator.source, "txt-import");
+
+
+// V2 TXT round-trip
+const v2Session = {
+  format: "windowporter",
+  formatVersion: 1,
+  windows: [
+    { tabs: [{ url: "https://a.com" }, { url: "https://b.com" }] },
+    { tabs: [{ url: "https://c.com" }] }
+  ]
+};
+const v2Txt = WP_CORE.toTxt(v2Session);
+assert.ok(v2Txt.includes("# Window Porter URL List v2"));
+assert.ok(v2Txt.includes("# wp-window:1"));
+assert.ok(v2Txt.includes("# wp-window:2"));
+
+const v2Parsed = WP_CORE.parseImportedFile("import.txt", v2Txt);
+assert.strictEqual(v2Parsed.windows.length, 2);
+assert.strictEqual(v2Parsed.windows[0].tabs.length, 2);
+assert.strictEqual(v2Parsed.windows[1].tabs.length, 1);
+
+// Legacy TXT
+const legacyTxt = "https://a.com\nhttps://b.com\nhttps://c.com";
+const legacyParsed = WP_CORE.parseImportedFile("import.txt", legacyTxt);
+assert.strictEqual(legacyParsed.windows.length, 1);
+assert.strictEqual(legacyParsed.windows[0].tabs.length, 3);
+
+// Comments
+const commentsTxt = "# research tabs\nhttps://a.com\n# second topic\nhttps://b.com";
+const commentsParsed = WP_CORE.parseImportedFile("import.txt", commentsTxt);
+assert.strictEqual(commentsParsed.windows.length, 1);
+assert.strictEqual(commentsParsed.windows[0].tabs.length, 2);
+
+// Blank lines and duplicates
+const mixedTxt = "# Window Porter URL List v2\n# wp-window:1\nhttps://a.com\n\nhttps://a.com\n\n# wp-window:2\nhttps://b.com";
+const mixedParsed = WP_CORE.parseImportedFile("import.txt", mixedTxt);
+assert.strictEqual(mixedParsed.windows.length, 2);
+assert.strictEqual(mixedParsed.windows[0].tabs.length, 2);
+assert.strictEqual(mixedParsed.windows[1].tabs.length, 1);
 
 console.log("Window Porter core tests: PASS");
 
