@@ -2,21 +2,20 @@
 
 Window Porter is designed around a browser-neutral WPS file plus thin WebExtension adapters.
 
-| Browser | Export | Restore | Full group metadata | Build | Status |
-|---|---:|---:|---:|---|---|
-| Chrome | Yes | Yes | Yes | Chromium | Supported |
-| Edge | Yes | Yes | Yes | Chromium | Supported |
-| Brave | Yes | Yes | Expected* | Chromium | Compatibility target |
-| Vivaldi | Yes | Yes | Expected* | Chromium | Compatibility target |
-| Opera / Opera GX | Yes | Yes | Expected* | Chromium | Compatibility target |
-| Chromium / derivatives | Expected* | Expected* | Expected* | Chromium | Compatibility target |
-| Firefox 139+ | Yes | Yes | Yes | Firefox Full | Supported |
-| Firefox 138 | Yes | Yes | Partial | Legacy/ESR | Compatibility |
-| Older Firefox / ESR | Yes | Yes | Graceful flattening | Legacy/ESR | Compatibility |
-| Safari macOS | Planned | Planned | TBD | Not shipped | Roadmap |
-| Mobile browsers | Not a v0.3 target | Not a v0.3 target | — | — | Separate problem |
+| Browser | Status | Build |
+|---|---|---|
+| Chrome | Primary target / runtime validation pending | Chromium |
+| Edge | Primary target / runtime validation pending | Chromium |
+| Firefox 139+ | Primary target / runtime validation pending | Firefox Full |
+| Brave | Chromium compatibility target | Chromium |
+| Vivaldi | Chromium compatibility target | Chromium |
+| Opera / Opera GX | Chromium compatibility target | Chromium |
+| Chromium derivatives | Chromium compatibility target | Chromium |
+| Firefox Legacy/ESR | compatibility mode | Legacy/ESR |
+| Safari | planned | Not shipped |
+| Mobile | not currently targeted | — |
 
-`*` Depends on the derivative exposing compatible Chromium extension and tab-group APIs. Public claims should distinguish **supported/field-tested** from **expected compatible** until real-browser testing is recorded.
+`*` Depends on the derivative exposing compatible Chromium extension and tab-group APIs. Public claims distinguish **supported/field-tested** from **expected compatible**. Runtime validation is pending (Issue #7).
 
 ## Cross-browser rule
 

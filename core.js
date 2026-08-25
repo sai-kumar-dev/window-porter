@@ -194,7 +194,7 @@
     return { ok: errors.length === 0, errors, warnings, counts: countSession(input) };
   }
 
-  function sessionFromTxt(text, name = "Imported URLs") {
+  function sessionFromTxt(text, name = "Imported URLs", generator = {}) {
     const urls = String(text || "")
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -213,11 +213,11 @@
       createdAt: new Date().toISOString(),
       name,
       scope: "current-window",
-      generator: {
+      generator: Object.assign({
         name: "Window Porter",
-        version: "0.3.0",
+        version: "unknown",
         source: "txt-import"
-      },
+      }, generator),
       windows: [
         {
           ordinal: 0,
@@ -240,10 +240,10 @@
     };
   }
 
-  function parseImportedFile(filename, text) {
+  function parseImportedFile(filename, text, generator = {}) {
     const lower = String(filename || "").toLowerCase();
     if (lower.endsWith(".txt")) {
-      return sessionFromTxt(text, cleanFilenamePart(filename.replace(/\.txt$/i, "")));
+      return sessionFromTxt(text, cleanFilenamePart(filename.replace(/\.txt$/i, "")), generator);
     }
 
     let parsed;

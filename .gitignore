@@ -32,3 +32,8 @@ Thumbs.db
 *.log
 *.tmp
 *.bak
+
+# Python generated files
+__pycache__/
+*.py[cod]
+*$py.class
