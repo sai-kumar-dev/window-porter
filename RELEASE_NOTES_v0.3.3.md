@@ -10,3 +10,5 @@ This release adds comprehensive release-engineering guards to prevent future UI 
 - BUILD_MANIFEST generation is now strictly integrated and verified.
 - Additional release/security verification hardening.
 - No WPS format change, no permission increase, and no cloud/network behavior change.
+
+Browser runtime compatibility testing remains ongoing as part of the v0.3.x public beta. This release was validated through automated/static tests and reproducible builds; it does not claim new graphical browser runtime coverage.
