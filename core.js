@@ -209,7 +209,7 @@
     for (const line of lines) {
       if (!line) continue;
       
-      if (line.startsWith("# wp-window:") && isV2) {
+      if (/^# wp-window:[1-9]\d*$/.test(line) && isV2) {
         if (currentWindow && currentWindow.length > 0) windows.push(currentWindow);
         currentWindow = [];
         continue;
@@ -256,7 +256,7 @@
       formatVersion: FORMAT_VERSION,
       createdAt: new Date().toISOString(),
       name,
-      scope: windowsObjs.length > 1 ? "session" : "current-window",
+      scope: windowsObjs.length > 1 ? "all-windows" : "current-window",
       generator: Object.assign({
         name: "Window Porter",
         version: "unknown",
@@ -334,66 +334,64 @@
 
   function buildRestorePlan(savedWindows, liveWindows, mode, duplicatePolicy, currentLiveWindowId) {
     const plan = {
-      timestamp: Date.now(),
+      generatedAt: Date.now(),
       mode,
       duplicatePolicy,
+      currentWindowId: currentLiveWindowId,
       windows: [],
       needsReplan: false
     };
     
-    const matrix = [];
-    for (let i = 0; i < savedWindows.length; i++) {
-      const row = [];
-      for (let j = 0; j < liveWindows.length; j++) {
-         row.push(windowSimilarity(savedWindows[i], liveWindows[j]));
-      }
-      matrix.push(row);
+    // Compute signature of target live windows (specifically current window)
+    const targetWins = liveWindows; 
+    let signatureStr = "";
+    for (const w of targetWins) {
+       signatureStr += w.id + ":";
+       for (const t of w.tabs || []) {
+          signatureStr += t.id + "," + t.url + ";";
+       }
+       signatureStr += "|";
     }
+    plan.liveSignature = signatureStr;
     
-    const assignedLive = new Set();
+    // Only currentLiveWindowId is eligible for automatic assignment
+    const currentLiveIndex = liveWindows.findIndex(w => w.id === currentLiveWindowId);
+    
     const assignedSaved = new Set();
-    const mapping = new Map(); 
+    const mapping = new Map(); // savedIndex -> liveIndex
     const ambiguousSaved = new Set();
     
-    if (mode !== "new-window") {
-      while (true) {
-        let bestScore = -1;
-        let bestS = -1;
-        let bestL = -1;
-        
+    let bestScore = -1;
+    let bestS = -1;
+    if (mode !== "new-window" && currentLiveIndex !== -1) {
+      
+      
+      for (let s = 0; s < savedWindows.length; s++) {
+        const score = windowSimilarity(savedWindows[s], liveWindows[currentLiveIndex]);
+        if (score > bestScore) {
+          bestScore = score;
+          bestS = s;
+        }
+      }
+      
+      if (bestScore > 0.35) {
+        let ambiguous = false;
+        let ambiguousList = [bestS];
         for (let s = 0; s < savedWindows.length; s++) {
-          if (assignedSaved.has(s) || ambiguousSaved.has(s)) continue;
-          for (let l = 0; l < liveWindows.length; l++) {
-            if (assignedLive.has(l)) continue;
-            const score = matrix[s][l];
-            if (score > bestScore) {
-               bestScore = score;
-               bestS = s;
-               bestL = l;
+          if (s !== bestS) {
+            const score = windowSimilarity(savedWindows[s], liveWindows[currentLiveIndex]);
+            if (Math.abs(score - bestScore) < 0.08) {
+              ambiguous = true;
+              ambiguousList.push(s);
             }
           }
         }
         
-        if (bestScore > 0.35) {
-          let ambiguous = false;
-          let ambiguousList = [bestS];
-          for (let s = 0; s < savedWindows.length; s++) {
-             if (s !== bestS && !assignedSaved.has(s) && Math.abs(matrix[s][bestL] - bestScore) < 0.08) {
-                ambiguous = true;
-                ambiguousList.push(s);
-             }
-          }
-          if (ambiguous) {
-             for (const s of ambiguousList) {
-               ambiguousSaved.add(s);
-             }
-          } else {
-             mapping.set(bestS, bestL);
-             assignedSaved.add(bestS);
-             assignedLive.add(bestL);
-          }
+        if (ambiguous) {
+          for (const s of ambiguousList) ambiguousSaved.add(s);
         } else {
-          break;
+          mapping.set(bestS, currentLiveIndex);
+          assignedSaved.add(bestS);
         }
       }
     }
@@ -404,15 +402,19 @@
       let targetType = "new";
       let lowConfidence = false;
       let ambiguous = false;
+      let targetLabel = "New Window";
       
-      if (mode !== "new-window") {
+      if (mode !== "new-window" && currentLiveIndex !== -1) {
         if (mapping.has(swi)) {
-           targetId = liveWindows[mapping.get(swi)].id;
+           targetId = currentLiveWindowId;
            targetType = "existing";
+           targetLabel = "Current Window";
         } else {
            if (ambiguousSaved.has(swi)) {
               ambiguous = true;
-           } else {
+           } else if (!mapping.size && swi === bestS) {
+              lowConfidence = true;
+           } else if (!mapping.size && bestS === -1 && swi === 0) {
               lowConfidence = true;
            }
         }
@@ -451,11 +453,17 @@
         }
       }
       
+      let score = 0;
+      if (targetWin) {
+        score = windowSimilarity(savedWin, targetWin);
+      }
+      
       plan.windows.push({
         savedWindowOrdinal: savedWin.ordinal,
         targetId,
         targetType,
-        score: mapping.has(swi) ? matrix[swi][mapping.get(swi)] : 0,
+        targetLabel,
+        score,
         lowConfidence,
         ambiguous,
         created,

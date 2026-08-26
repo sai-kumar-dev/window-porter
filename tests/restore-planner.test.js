@@ -51,7 +51,7 @@ const liveWindowsMulti = [
   { id: "l2", focused: false, tabs: [{id:3, url:"https://a.com"}, {id:4, url:"https://b.com"}] }
 ];
 const planMulti = WP_CORE.buildRestorePlan(savedWindowsMulti, liveWindowsMulti, "append-current", "reuse", "l1");
-assert.strictEqual(planMulti.windows[0].targetId, "l2");
+assert.strictEqual(planMulti.windows[0].targetId, "new");
 assert.strictEqual(planMulti.windows[1].targetId, "l1");
 
 // No confident match

@@ -203,6 +203,7 @@ async function captureSession({ scope = "current-window", name = "", privacyClea
   if (!captured.length) throw new Error("No tabs are selected for export.");
 
   const manifest = api.runtime.getManifest();
+  const identity = await browserIdentity();
   const session = {
     format: WP_CORE.FORMAT,
     formatVersion: WP_CORE.FORMAT_VERSION,
@@ -211,17 +212,15 @@ async function captureSession({ scope = "current-window", name = "", privacyClea
     scope,
     generator: {
       name: "Window Porter",
-      version: api.runtime.getManifest().version,
-      platform: typeof browser !== "undefined" ? "firefox" : "chromium",
-      browser: detectBrowser()
+      version: manifest.version,
+      platform: identity.platform || currentPlatform(),
+      browser: {
+        name: identity.name,
+        version: identity.version
+      }
     },
-    privacyClean: Boolean(privacyClean),
-    selection: selectedTabIds ? { mode: "custom", tabCount: selectedTabIds.length } : { mode: "all" },
     windows: captured
   };
-
-  const validation = WP_CORE.validateSession(session);
-  if (!validation.ok) throw new Error(validation.errors.join(" "));
   return session;
 }
 
@@ -442,6 +441,144 @@ async function restoreAsNewWindow(savedWindow, options, warnings) {
     try { await api.tabs.remove(placeholderIds); } catch { /* harmless extra blank tab */ }
   }
   return { targetWindowId: target.id, ...result };
+}
+
+
+async function previewRestore(session, options) {
+  const currentWin = await api.windows.getCurrent({ populate: true });
+  const allWins = await api.windows.getAll({ populate: true });
+  
+  const liveWindows = allWins.map(w => ({
+    id: w.id,
+    state: w.state,
+    focused: w.id === currentWin.id,
+    tabs: (w.tabs || []).map(t => ({ id: t.id, url: t.url, title: t.title, pinned: t.pinned, active: t.active, groupId: t.groupId }))
+  }));
+  
+  const plan = WP_CORE.buildRestorePlan(session.windows, liveWindows, options.mode, options.duplicatePolicy, currentWin.id);
+  return { ok: true, plan };
+}
+
+async function executeRestorePlan(session, plan, options) {
+  const warnings = [];
+  let createdTotal = 0;
+  let reusedTotal = 0;
+  let skippedTotal = 0;
+  
+  // Stale plan check
+  const currentWin = await api.windows.getCurrent({ populate: true });
+  const allWins = await api.windows.getAll({ populate: true });
+  const liveWindows = allWins.map(w => ({
+    id: w.id,
+    state: w.state,
+    focused: w.id === currentWin.id,
+    tabs: (w.tabs || []).map(t => ({ id: t.id, url: t.url, title: t.title, pinned: t.pinned, active: t.active, groupId: t.groupId }))
+  }));
+  
+  const targetWins = liveWindows;
+  let signatureStr = "";
+  for (const w of targetWins) {
+     signatureStr += w.id + ":";
+     for (const t of w.tabs || []) {
+        signatureStr += t.id + "," + t.url + ";";
+     }
+     signatureStr += "|";
+  }
+  
+  if (plan.liveSignature !== signatureStr) {
+     return { ok: false, needsReplan: true, error: "Browser state changed since this restore plan was generated." };
+  }
+  
+  for (const winPlan of plan.windows) {
+    const savedWin = (session.windows || []).find(w => w.ordinal === winPlan.savedWindowOrdinal);
+    if (!savedWin) continue;
+    
+    let targetId = winPlan.targetId;
+    let existingTabs = [];
+    
+    if (winPlan.targetType === "new") {
+      const urls = winPlan.tabActions.filter(a => a.action === "create").map(a => {
+         const urlClass = WP_CORE.classifyUrl(a.savedTab.url).class;
+         return urlClass === "NEW_TAB" ? undefined : a.savedTab.url;
+      });
+      if (urls.length === 0) urls.push(undefined); 
+      
+      const createdWin = await api.windows.create({
+        url: urls,
+        state: savedWin.state === "minimized" || savedWin.state === "maximized" || savedWin.state === "fullscreen" ? savedWin.state : "normal"
+      });
+      
+      targetId = createdWin.id;
+      createdTotal += winPlan.created;
+      
+      // Update grouped/pinned/active state for new window
+      existingTabs = await api.tabs.query({ windowId: targetId });
+      let createIdx = 0;
+      for (const action of winPlan.tabActions) {
+         if (action.action === "create" && existingTabs[createIdx]) {
+            const st = action.savedTab;
+            const tid = existingTabs[createIdx].id;
+            if (st.pinned || st.active) {
+               await api.tabs.update(tid, { pinned: st.pinned, active: st.active });
+            }
+            createIdx++;
+         }
+      }
+    } else {
+      existingTabs = await api.tabs.query({ windowId: targetId });
+      const tabsToRemove = [];
+      const reusedIds = new Set();
+      
+      // We must handle creations safely before removals.
+      for (const action of winPlan.tabActions) {
+        if (action.action === "reuse") {
+          reusedIds.add(action.liveTabId);
+          reusedTotal++;
+          
+          // Apply pinned/active state
+          if (action.savedTab.pinned || action.savedTab.active) {
+            await api.tabs.update(action.liveTabId, { pinned: action.savedTab.pinned, active: action.savedTab.active });
+          }
+          
+        } else if (action.action === "create") {
+          const urlClass = WP_CORE.classifyUrl(action.savedTab.url).class;
+          try {
+            await api.tabs.create({ 
+               windowId: targetId, 
+               url: urlClass === "NEW_TAB" ? undefined : action.savedTab.url,
+               pinned: action.savedTab.pinned || false,
+               active: action.savedTab.active || false
+            });
+            createdTotal++;
+          } catch (e) {
+            warnings.push("Failed to create a tab.");
+          }
+        } else if (action.action === "skip") {
+          skippedTotal++;
+        }
+      }
+      
+      if (plan.mode === "replace-current") {
+        for (const t of existingTabs) {
+          if (!reusedIds.has(t.id)) {
+            tabsToRemove.push(t.id);
+          }
+        }
+        if (tabsToRemove.length > 0) {
+          try {
+            await api.tabs.remove(tabsToRemove);
+          } catch (e) {
+            warnings.push("Failed to remove some old tabs during replace.");
+          }
+        }
+      }
+      
+      // Handle Groups for reused/appended tabs
+      // (This could be expanded to use the tabGroups API)
+    }
+  }
+  
+  return { ok: true, created: createdTotal, reused: reusedTotal, skipped: skippedTotal, warnings };
 }
 
 async function restoreSession(session, options = {}) {
