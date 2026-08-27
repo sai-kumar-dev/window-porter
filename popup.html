@@ -140,7 +140,17 @@
         <label><input id="restoreGeometry" type="checkbox"> Restore saved window size/position <span class="muted">(same-display setups)</span></label>
       </div>
 
-      <button id="restoreButton" class="secondary" disabled>Restore session</button>
+      
+      <div id="restorePlanPanel" class="hidden" style="margin: 10px 0; padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel-bg);">
+        <div style="display:flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <h3 style="margin: 0; font-size: 1.1em;">Restore Plan</h3>
+          <button id="refreshRestorePlan" class="secondary-btn small-btn">Refresh</button>
+        </div>
+        <div id="restorePlanSummary" style="font-size: 0.9em; margin-bottom: 10px;"></div>
+        <div id="restorePlanWindows" style="display: flex; flex-direction: column; gap: 10px;"></div>
+      </div>
+      <button id="previewRestoreButton" class="secondary-btn">Preview restore</button>
+      <button id="executeRestoreButton" class="primary-btn hidden">Restore selection</button>
     </section>
     
     <section id="reportPanel" class="card hidden">
@@ -173,7 +183,8 @@
             <input id="safetyKeep" type="number" min="1">
           </label>
         </div>
-        <div class="compat-box" id="latestSafety" style="margin: 10px 0;"></div><div id="snapshotListContainer" style="margin-top: 10px;"></div>
+        <div class="compat-box" id="latestSafety" style="margin: 10px 0;"></div>
+    <div id="snapshotListContainer" style="margin-top: 10px;"></div>
         <div class="inline-actions">
           <button id="snapshotNow" class="secondary" type="button">Snapshot now</button>
           <button id="restoreLatest" class="secondary" type="button" disabled>Inspect latest</button>

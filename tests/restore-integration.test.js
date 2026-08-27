@@ -72,11 +72,25 @@ vm.runInContext(coreCode, sandbox);
 const bgPath = path.join(__dirname, '..', 'background.js');
 const bgCode = fs.readFileSync(bgPath, 'utf8') + '\nglobalThis.previewRestore = previewRestore; globalThis.executeRestorePlan = executeRestorePlan;';
 
+
+let messageListener = null;
+chromeMock.runtime.onMessage.addListener = (fn) => { messageListener = fn; };
+
 vm.runInContext(bgCode, sandbox);
-sandbox.previewRestore = sandbox.previewRestore || sandbox.globalThis.previewRestore;
-sandbox.executeRestorePlan = sandbox.executeRestorePlan || sandbox.globalThis.executeRestorePlan;
 
-
+async function simulateMessage(msg) {
+  if (!messageListener) throw new Error("No message listener registered");
+  return new Promise((resolve) => {
+    const response = messageListener(msg, {}, resolve);
+    if (response instanceof Promise) {
+      response.then(resolve);
+    } else if (response === true) {
+      // It will call resolve asynchronously
+    } else {
+       // Synchronous false/undefined
+    }
+  });
+}
 async function runTest() {
   const session = {
     windows: [
@@ -85,7 +99,7 @@ async function runTest() {
     ]
   };
 
-  const previewRes = await sandbox.previewRestore(session, { mode: "append-current", duplicatePolicy: "reuse" });
+  const previewRes = await simulateMessage({ type: 'WP_PREVIEW_RESTORE', session: session, options: { mode: "append-current", duplicatePolicy: "reuse" } });
   assert.strictEqual(previewRes.ok, true);
   
   const plan = previewRes.plan; console.log(JSON.stringify(plan, null, 2));
@@ -93,7 +107,7 @@ async function runTest() {
   assert.strictEqual(plan.windows[0].targetId, "new");
   assert.strictEqual(plan.windows[1].targetId, "win1");
   
-  const execRes = await sandbox.executeRestorePlan(session, plan, { mode: "append-current", duplicatePolicy: "reuse" });
+  const execRes = await simulateMessage({ type: 'WP_EXECUTE_PLAN', session: session, plan: plan, options: { mode: "append-current", duplicatePolicy: "reuse" } });
   assert.strictEqual(execRes.ok, true);
   assert.strictEqual(execRes.created, 4);
   assert.strictEqual(execRes.reused, 1);
@@ -114,11 +128,11 @@ async function runTest() {
   sandbox.api.windows.getAll = async () => ([{ id: "win1", state: "normal", tabs: [{id:1, url:"https://a.com"},{id:2, url:"https://b.com"},{id:3, url:"https://c.com"},{id:4, url:"https://d.com"}] }]);
   sandbox.api.tabs.query = async ({ windowId }) => ([{id:1, url:"https://a.com"},{id:2, url:"https://b.com"},{id:3, url:"https://c.com"},{id:4, url:"https://d.com"}]);
   
-  const previewRes2 = await sandbox.previewRestore(session, { mode: "append-current", duplicatePolicy: "reuse" });
+  const previewRes2 = await simulateMessage({ type: 'WP_PREVIEW_RESTORE', session: session, options: { mode: "append-current", duplicatePolicy: "reuse" } });
   assert.strictEqual(previewRes2.plan.windows[0].targetId, "win1");
   assert.strictEqual(previewRes2.plan.windows[1].targetId, "new");
   
-  const execRes2 = await sandbox.executeRestorePlan(session, previewRes2.plan, { mode: "append-current", duplicatePolicy: "reuse" });
+  const execRes2 = await simulateMessage({ type: 'WP_EXECUTE_PLAN', session: session, plan: previewRes2.plan, options: { mode: "append-current", duplicatePolicy: "reuse" } });
   assert.strictEqual(execRes2.ok, true);
   assert.strictEqual(execRes2.created, 1);
   assert.strictEqual(execRes2.reused, 4);
