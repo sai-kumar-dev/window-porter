@@ -99,9 +99,9 @@ async function runTest() {
   assert.strictEqual(execRes.reused, 1);
   
   assert.strictEqual(createdWindows.length, 1);
-  assert.deepEqual(createdWindows[0].url, ["https://a.com", "https://b.com", "https://c.com", "https://d.com"]);
+  assert.strictEqual(createdWindows[0].url, "https://a.com");
   
-  assert.strictEqual(createdTabs.length, 0); // They are created via windows.create
+  assert.strictEqual(createdTabs.length, 3); // 1 via windows.create, 3 via tabs.create
   assert.strictEqual(removedTabs.length, 0);
   
   console.log("[PASS] 4+1 Integration Test");
@@ -124,7 +124,7 @@ async function runTest() {
   assert.strictEqual(execRes2.reused, 4);
   
   assert.strictEqual(createdWindows.length, 1);
-  assert.strictEqual(createdWindows[0].url[0], undefined); // target-native new tab
+  assert.strictEqual(createdWindows[0].url, undefined); // target-native new tab
   
   console.log("[PASS] Inverse 4+1 Integration Test");
 }
