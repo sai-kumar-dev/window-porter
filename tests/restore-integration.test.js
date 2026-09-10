@@ -108,9 +108,10 @@ async function runTest() {
   assert.strictEqual(plan.windows[1].targetId, "win1");
   
   const execRes = await simulateMessage({ type: 'WP_EXECUTE_PLAN', session: session, plan: plan, options: { mode: "append-current", duplicatePolicy: "reuse" } });
+  if (!execRes.ok) console.log("EXEC ERROR:", execRes);
   assert.strictEqual(execRes.ok, true);
-  assert.strictEqual(execRes.created, 4);
-  assert.strictEqual(execRes.reused, 1);
+  assert.strictEqual(execRes.report.createdTabs, 4);
+  assert.strictEqual(execRes.report.reusedTabs, 1);
   
   assert.strictEqual(createdWindows.length, 1);
   assert.strictEqual(createdWindows[0].url, "https://a.com");
@@ -133,9 +134,10 @@ async function runTest() {
   assert.strictEqual(previewRes2.plan.windows[1].targetId, "new");
   
   const execRes2 = await simulateMessage({ type: 'WP_EXECUTE_PLAN', session: session, plan: previewRes2.plan, options: { mode: "append-current", duplicatePolicy: "reuse" } });
+  if (!execRes2.ok) console.log("EXEC2 ERROR:", execRes2);
   assert.strictEqual(execRes2.ok, true);
-  assert.strictEqual(execRes2.created, 1);
-  assert.strictEqual(execRes2.reused, 4);
+  assert.strictEqual(execRes2.report.createdTabs, 1);
+  assert.strictEqual(execRes2.report.reusedTabs, 4);
   
   assert.strictEqual(createdWindows.length, 1);
   assert.strictEqual(createdWindows[0].url, undefined); // target-native new tab

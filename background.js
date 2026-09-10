@@ -353,97 +353,6 @@ function indexExistingTabs(tabs) {
   return map;
 }
 
-async function restoreIntoWindow(savedWindow, targetWindowId, options, warnings) {
-  const append = Boolean(options.append);
-  const replace = Boolean(options.replace);
-  const restoreGeometry = Boolean(options.restoreGeometry);
-  let duplicatePolicy = ["keep", "skip", "focus-existing"].includes(options.duplicatePolicy) ? options.duplicatePolicy : "keep";
-  if (replace && duplicatePolicy === "skip") duplicatePolicy = "keep";
-
-  const beforeTabs = await getWindowTabs(targetWindowId);
-  const existingByUrl = indexExistingTabs(beforeTabs);
-  const oldIds = replace ? beforeTabs.map((t) => t.id) : [];
-  const retainedOldIds = new Set();
-  const startIndex = append || replace ? beforeTabs.length : 0;
-  const createdByPosition = new Map();
-  const existingByPosition = new Map();
-  let createdCount = 0;
-  let reusedCount = 0;
-  let skippedCount = 0;
-  let recoveryCount = 0;
-
-  for (const savedTab of savedWindow.tabs) {
-    const existing = existingByUrl.get(savedTab.url);
-    const match = existing && existing.length ? existing.shift() : null;
-
-    if (duplicatePolicy === "skip" && match) {
-      skippedCount += 1;
-      continue;
-    }
-
-    if (duplicatePolicy === "focus-existing" && match) {
-      createdByPosition.set(savedTab.position, match);
-      existingByPosition.set(savedTab.position, match);
-      retainedOldIds.add(match.id);
-      reusedCount += 1;
-      try {
-        if (Boolean(match.pinned) !== Boolean(savedTab.pinned)) await api.tabs.update(match.id, { pinned: Boolean(savedTab.pinned) });
-      } catch { warnings.push(`Could not match pinned state for existing tab: ${savedTab.url}`); }
-      continue;
-    }
-
-    const made = await safeCreateTab({
-      windowId: targetWindowId,
-      index: startIndex + createdCount,
-      active: false,
-      pinned: Boolean(savedTab.pinned),
-      url: savedTab.url
-    }, savedTab.url, warnings);
-    createdByPosition.set(savedTab.position, made.tab);
-    createdCount += 1;
-    if (made.recovered) recoveryCount += 1;
-  }
-
-  if (!createdCount && !reusedCount && skippedCount === 0) throw new Error("No tabs were restored.");
-
-  const groupReport = await restoreGroups(savedWindow, targetWindowId, createdByPosition, warnings);
-  await restoreMutedStates(savedWindow, createdByPosition, warnings);
-
-  if (replace && oldIds.length) {
-    const removable = oldIds.filter((id) => !retainedOldIds.has(id));
-    if (removable.length) {
-      try { await api.tabs.remove(removable); }
-      catch { warnings.push("Some original tabs could not be closed during Replace Current Window."); }
-    }
-  }
-
-  const activeSaved = savedWindow.tabs.find((tab) => tab.active);
-  const activeTab = activeSaved ? createdByPosition.get(activeSaved.position) || existingByPosition.get(activeSaved.position) : null;
-  if (activeTab) {
-    try { await api.tabs.update(activeTab.id, { active: true }); }
-    catch { warnings.push("The saved active tab could not be selected."); }
-  }
-
-  await applyWindowGeometry(savedWindow, targetWindowId, restoreGeometry, warnings);
-  return { created: createdCount, reused: reusedCount, skipped: skippedCount, recovery: recoveryCount, groupReport };
-}
-
-async function createNewTargetWindow() {
-  return api.windows.create({ url: "about:blank", focused: false });
-}
-
-async function restoreAsNewWindow(savedWindow, options, warnings) {
-  const target = await createNewTargetWindow();
-  const placeholderTabs = await getWindowTabs(target.id);
-  const placeholderIds = placeholderTabs.map((t) => t.id);
-  const result = await restoreIntoWindow(savedWindow, target.id, { ...options, append: false, replace: false, duplicatePolicy: "keep" }, warnings);
-  if (placeholderIds.length) {
-    try { await api.tabs.remove(placeholderIds); } catch { /* harmless extra blank tab */ }
-  }
-  return { targetWindowId: target.id, ...result };
-}
-
-
 async function previewRestore(session, options) {
   const currentWin = await api.windows.getCurrent({ populate: true });
   const allWins = await api.windows.getAll({ populate: true });
@@ -452,6 +361,74 @@ async function previewRestore(session, options) {
     tabs: (w.tabs || []).map(t => ({ id: t.id, url: t.url, title: t.title, pinned: t.pinned, active: t.active, groupId: t.groupId, mutedInfo: t.mutedInfo }))
   }));
   const plan = WP_CORE.buildRestorePlan(session.windows, liveWindows, options.mode, options.duplicatePolicy, currentWin.id);
+  
+  
+  if (options.targetOverrides && typeof options.targetOverrides === 'object') {
+     const usedTargets = new Set();
+     
+     // Pre-populate used targets with non-overridden windows to detect collisions properly
+     for (const w of plan.windows) {
+        if (!options.targetOverrides.hasOwnProperty(w.savedWindowOrdinal) && w.targetType === "existing") {
+           usedTargets.add(String(w.targetId));
+        }
+     }
+     
+     for (const [ordinal, target] of Object.entries(options.targetOverrides)) {
+        const winPlan = plan.windows.find(w => w.savedWindowOrdinal === parseInt(ordinal));
+        if (winPlan) {
+           if (target !== "new") {
+              const liveWin = liveWindows.find(w => String(w.id) === String(target));
+              if (!liveWin) {
+                 return { ok: false, error: "Override target is not a valid live window." };
+              }
+              if (options.mode === "replace-current" && String(target) !== String(currentWin.id)) {
+                 return { ok: false, error: "Replace mode only supports the Current Window as an existing target." };
+              }
+              if (usedTargets.has(String(target))) {
+                 return { ok: false, error: "Multiple saved windows cannot map to the same existing window." };
+              }
+              usedTargets.add(String(target));
+           }
+           
+           winPlan.targetId = target;
+           winPlan.targetType = target === "new" ? "new" : "existing";
+           winPlan.lowConfidence = false;
+           winPlan.ambiguous = false;
+           
+           // Recompute create/reuse counts based on new target
+           const targetWin = target === "new" ? null : liveWindows.find(w => String(w.id) === String(target));
+           const savedWin = session.windows[parseInt(ordinal)];
+           if (savedWin && savedWin.tabs) {
+               winPlan.created = 0;
+               winPlan.reused = 0;
+               winPlan.skipped = 0;
+               winPlan.tabActions = [];
+               
+               const liveTabs = targetWin ? targetWin.tabs : [];
+               const liveIndex = indexExistingTabs(liveTabs);
+               const usedLiveIds = new Set();
+               
+               for (const tab of savedWin.tabs) {
+                   const matches = liveIndex.get(tab.url) || [];
+                   const available = matches.filter(t => !usedLiveIds.has(t.id));
+                   if (available.length > 0 && winPlan.targetType === "existing" && options.duplicatePolicy === "reuse") {
+                       winPlan.reused++;
+                       usedLiveIds.add(available[0].id);
+                       winPlan.tabActions.push({ action: "reuse", savedTab: tab, liveTabId: available[0].id });
+                   } else if (available.length > 0 && winPlan.targetType === "existing" && options.duplicatePolicy === "skip") {
+                       winPlan.skipped++;
+                       usedLiveIds.add(available[0].id);
+                       winPlan.tabActions.push({ action: "skip", savedTab: tab, liveTabId: available[0].id });
+                   } else {
+                       winPlan.created++;
+                       winPlan.tabActions.push({ action: "create", savedTab: tab });
+                   }
+               }
+           }
+        }
+     }
+  }
+  
   return { ok: true, plan };
 }
 
@@ -651,67 +628,30 @@ async function executeRestorePlan(session, plan, options) {
     });
   }
   
-  return { ok: true, created: createdTotal, reused: reusedTotal, skipped: skippedTotal, warnings, windowMappings, mode: plan.mode };
-}
-
-async function restoreSession(session, options = {}) {
-  const validation = WP_CORE.validateSession(session);
-  if (!validation.ok) throw new Error(validation.errors.join(" "));
-
-  const startedAt = new Date().toISOString();
-  const warnings = [...validation.warnings];
-  const mode = ["new-window", "append-current", "replace-current"].includes(options.mode) ? options.mode : "new-window";
-  const capabilities = await getCapabilities();
-  let currentWindow = null;
-  if (mode !== "new-window") currentWindow = await api.windows.getCurrent();
-
-  const totals = { created: 0, reused: 0, skipped: 0, recovery: 0, groupsRequested: 0, groupsCreated: 0, groupMetadata: 0 };
-
-  for (let i = 0; i < session.windows.length; i += 1) {
-    const savedWindow = session.windows[i];
-    if (savedWindow.incognito) warnings.push(`Saved window ${i + 1} was private/incognito. It is being restored as a normal window without private-session data.`);
-
-    let result;
-    if (i === 0 && currentWindow && mode !== "new-window") {
-      result = await restoreIntoWindow(savedWindow, currentWindow.id, {
-        append: mode === "append-current",
-        replace: mode === "replace-current",
-        duplicatePolicy: options.duplicatePolicy || "keep",
-        restoreGeometry: Boolean(options.restoreGeometry)
-      }, warnings);
-    } else {
-      result = await restoreAsNewWindow(savedWindow, { restoreGeometry: Boolean(options.restoreGeometry) }, warnings);
-    }
-    totals.created += result.created;
-    totals.reused += result.reused;
-    totals.skipped += result.skipped;
-    totals.recovery += result.recovery;
-    totals.groupsRequested += result.groupReport.requested;
-    totals.groupsCreated += result.groupReport.created;
-    totals.groupMetadata += result.groupReport.metadata;
-  }
-
-  const counts = WP_CORE.countSession(session);
+  
   const report = {
-    startedAt,
+    startedAt: plan.generatedAt ? new Date(plan.generatedAt).toISOString() : new Date().toISOString(),
     finishedAt: new Date().toISOString(),
-    mode,
-    source: session.generator || {},
-    target: capabilities,
-    requestedTabs: counts.tabs,
-    requestedWindows: counts.windows,
-    requestedGroups: counts.groups,
-    createdTabs: totals.created,
-    reusedTabs: totals.reused,
-    skippedDuplicates: totals.skipped,
-    recoveryTabs: totals.recovery,
-    groupsCreated: totals.groupsCreated,
-    groupMetadataRestored: totals.groupMetadata,
+    mode: plan.mode,
+    requestedTabs: (session.windows || []).reduce((acc, w) => acc + (w.tabs || []).length, 0),
+    requestedWindows: (session.windows || []).length,
+    requestedGroups: (session.windows || []).reduce((acc, w) => acc + (w.groups || []).length, 0),
+    createdTabs: createdTotal,
+    reusedTabs: reusedTotal,
+    skippedDuplicates: skippedTotal,
+    recoveryTabs: 0,
+    groupsCreated: 0,
+    groupMetadataRestored: 0,
+    newWindowsCreated: plan.windows.filter(w => w.targetType === "new").length,
+    existingWindowsUsed: plan.windows.filter(w => w.targetType === "existing").length,
+    windowMappings,
     warnings
   };
-
   return { ok: true, report };
+
 }
+
+
 
 async function getCurrentSummary() {
   const win = await api.windows.getCurrent();

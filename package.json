@@ -4,6 +4,6 @@
   "private": true,
   "description": "Portable local-only browser window snapshots",
   "scripts": {
-    "test": "node tests/core.test.js && node tests/txt.test.js && node tests/popup-contract.test.js && node tests/popup-flow.test.js && node tests/restore-planner.test.js && node tests/background-contract.test.js && node tests/restore-integration.test.js && node --check core.js && node --check background.js && node --check popup.js && node --check blocked.js"
+    "test": "node tests/core.test.js && node tests/txt.test.js && node tests/popup-contract.test.js && node tests/popup-flow.test.js && node tests/popup-runtime.test.js && node tests/restore-planner.test.js && node tests/background-contract.test.js && node tests/restore-integration.test.js && node --check core.js && node --check background.js && node --check popup.js && node --check blocked.js"
   }
 }

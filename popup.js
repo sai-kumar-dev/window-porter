@@ -391,15 +391,19 @@ document.querySelectorAll('input[name="restoreMode"]').forEach((radio) => radio.
 
 
 let currentPlan = null;
+let manualTargetOverrides = {};
 const previewRestoreButton = document.getElementById("previewRestoreButton");
 const executeRestoreButton = document.getElementById("executeRestoreButton");
 const restorePlanPanel = document.getElementById("restorePlanPanel");
 const restorePlanSummary = document.getElementById("restorePlanSummary");
 const restorePlanWindows = document.getElementById("restorePlanWindows");
 
-function invalidatePlan() {
+function invalidatePlan(clearOverrides = true) {
+  if (clearOverrides) manualTargetOverrides = {};
   currentPlan = null;
-  if (executeRestoreButton) executeRestoreButton.classList.add("hidden");
+  if (refreshRestorePlan) refreshRestorePlan.addEventListener("click", () => { if (previewRestoreButton) previewRestoreButton.click(); });
+
+if (executeRestoreButton) executeRestoreButton.classList.add("hidden");
   if (previewRestoreButton) previewRestoreButton.classList.remove("hidden");
   if (restorePlanPanel && !restorePlanPanel.classList.contains("hidden")) {
     restorePlanSummary.innerHTML = '<span style="color: var(--danger);">Plan is outdated. Please preview again.</span>';
@@ -408,37 +412,38 @@ function invalidatePlan() {
 }
 
 // Bind invalidation to all relevant state changes
-restoreMode.addEventListener("change", () => {
-  if (restoreMode.value === "replace-current") {
+document.querySelectorAll('input[name="restoreMode"]').forEach(el => el.addEventListener("change", () => {
+  if (selectedValue("restoreMode") === "replace-current") {
     const opts = duplicatePolicy.options;
     for (let i = 0; i < opts.length; i++) {
       if (opts[i].value === "skip") opts[i].disabled = true;
     }
     if (duplicatePolicy.value === "skip") duplicatePolicy.value = "reuse";
-  } else if (restoreMode.value !== "new-window") {
+  } else if (selectedValue("restoreMode") !== "new-window") {
     const opts = duplicatePolicy.options;
     for (let i = 0; i < opts.length; i++) {
       if (opts[i].value === "skip") opts[i].disabled = false;
     }
   }
   invalidatePlan();
-});
+}));
 
 duplicatePolicy.addEventListener("change", invalidatePlan);
 
 if (previewRestoreButton) {
-  previewRestoreButton.addEventListener("click", async () => {
-    const session = buildRestoreSession();
+  previewRestoreButton.addEventListener("click", async () => { 
+    const session = sessionForCurrentRestoreSelection();
     if (!session) return;
-    const mode = restoreMode.value;
+    const mode = selectedValue("restoreMode");
     const policy = duplicatePolicy.value;
+    const overrides = Object.keys(manualTargetOverrides).length > 0 ? manualTargetOverrides : undefined;
     const restoreGeom = typeof restoreGeometry !== "undefined" ? restoreGeometry.checked : false;
     
     previewRestoreButton.disabled = true;
     previewRestoreButton.textContent = "Previewing...";
     
     try {
-      const response = await send({ type: "WP_PREVIEW_RESTORE", session, options: { mode, duplicatePolicy: policy, restoreGeometry: restoreGeom } });
+      const response = await send({ type: "WP_PREVIEW_RESTORE", session, options: { mode, duplicatePolicy: policy, restoreGeometry: restoreGeom, targetOverrides: overrides } });
       if (!response || !response.ok) throw new Error(response && response.error || "Failed to generate plan");
       
       currentPlan = response.plan;
@@ -493,12 +498,9 @@ function renderPlan(plan) {
      sel.addEventListener("change", (e) => {
         const ordinal = parseInt(e.target.getAttribute("data-ordinal"));
         const newTarget = e.target.value;
-        const winPlan = currentPlan.windows.find(w => w.savedWindowOrdinal === ordinal);
-        if (winPlan) {
-           winPlan.targetId = newTarget;
-           winPlan.targetType = newTarget === "new" ? "new" : "existing";
-           invalidatePlan();
-        }
+        manualTargetOverrides[ordinal] = newTarget;
+        executeRestoreButton.classList.add("hidden");
+        setStatus("Target modified. Please refresh the plan before restoring.", "warning");
      });
   });
 }
@@ -506,7 +508,11 @@ function renderPlan(plan) {
 if (executeRestoreButton) {
   executeRestoreButton.addEventListener("click", async () => {
     if (!currentPlan) return;
-    const session = buildRestoreSession();
+    if (currentPlan.windows.some(w => w.lowConfidence || w.ambiguous)) {
+      setStatus("Cannot execute: Please resolve ambiguous or low-confidence targets in the plan and click Refresh.", "error");
+      return;
+    }
+    const session = sessionForCurrentRestoreSelection();
     if (!session) return;
     
     executeRestoreButton.disabled = true;
@@ -516,13 +522,14 @@ if (executeRestoreButton) {
       const response = await send({ type: "WP_EXECUTE_PLAN", session, plan: currentPlan, options: { mode: currentPlan.mode, duplicatePolicy: currentPlan.duplicatePolicy } });
       if (!response || !response.ok) {
         if (response && response.needsReplan) {
-          invalidatePlan();
+          invalidatePlan(true);
           throw new Error(response.error || "Browser state changed since this plan was generated. Review the refreshed plan before restoring.");
         }
         throw new Error(response && response.error || "Restore failed");
       }
       
-      const lastReport = {
+      
+      const lastReport = response.report || {
         startedAt: currentPlan.generatedAt ? new Date(currentPlan.generatedAt).toLocaleString() : new Date().toLocaleString(),
         mode: response.mode || currentPlan.mode,
         createdTabs: response.created,
@@ -533,7 +540,8 @@ if (executeRestoreButton) {
       };
       
       renderReport(lastReport);
-      setStatus(`Restore complete: ${response.created} created, ${response.reused} reused, ${response.skipped} skipped.${response.warnings && response.warnings.length ? ` ${response.warnings.length} warning(s).` : ""}`, "success");
+      setStatus(`Restore complete: ${lastReport.createdTabs || 0} created, ${lastReport.reusedTabs || 0} reused, ${lastReport.skippedDuplicates || 0} skipped.${lastReport.warnings && lastReport.warnings.length ? ` ${lastReport.warnings.length} warning(s).` : ""}`, "success");
+
       
       if (typeof restoreOptions !== "undefined") restoreOptions.classList.add("hidden");
       if (restorePlanPanel) restorePlanPanel.classList.add("hidden");
@@ -549,26 +557,45 @@ if (executeRestoreButton) {
 
 
 function renderReport(report) {
+  if (typeof reportPanel === "undefined") return;
   reportPanel.classList.remove("hidden");
   const cells = [
-    [report.requestedTabs, "Requested"], [report.createdTabs, "Created"], [report.reusedTabs, "Reused"], [report.skippedDuplicates, "Skipped"],
-    [report.recoveryTabs, "Recovery tabs"], [report.requestedGroups, "Groups requested"], [report.groupsCreated, "Groups created"], [report.groupMetadataRestored, "Group metadata"]
+    ["Mode", report.mode || "unknown"],
+    ["Created tabs", report.createdTabs || 0],
+    ["Reused tabs", report.reusedTabs || 0],
+    ["Skipped duplicates", report.skippedDuplicates || 0]
   ];
-  reportSummary.innerHTML = cells.map(([v, l]) => `<div class="report-item"><strong>${esc(v)}</strong><span>${esc(l)}</span></div>`).join("");
-  reportWarnings.innerHTML = report.warnings && report.warnings.length ? `<strong>Warnings (${report.warnings.length})</strong><ul>${report.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "No warnings. Restore matched the available target-browser capabilities.";
+  
+  let html = "";
+  cells.forEach(c => {
+    html += `<div class="report-cell">
+      <div class="report-label">${c[0]}</div>
+      <div class="report-value">${c[1]}</div>
+    </div>`;
+  });
+  
+  if (reportSummary) reportSummary.innerHTML = html;
+  
+  if (reportWarnings) {
+    reportWarnings.innerHTML = "";
+    if (report.warnings && report.warnings.length > 0) {
+      reportWarnings.innerHTML = "<strong>Warnings:</strong><ul>" + report.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>";
+      reportWarnings.classList.remove("hidden");
+    } else {
+      reportWarnings.classList.add("hidden");
+    }
+    
+    if (report.windowMappings && report.windowMappings.length > 0) {
+      let mappingHtml = "<strong>Window Mappings:</strong><ul>";
+      report.windowMappings.forEach(m => {
+        mappingHtml += `<li>Saved Window ${(m.savedWindowOrdinal || 0) + 1} &rarr; ${m.targetType === "new" ? "New Window" : "Current Window"}</li>`;
+      });
+      mappingHtml += "</ul>";
+      reportWarnings.innerHTML += mappingHtml;
+      reportWarnings.classList.remove("hidden");
+    }
+  }
 }
-
-exportReport.addEventListener("click", async () => {
-  if (!lastReport) return;
-  try {
-    const formatted = await send({ type: "WP_FORMAT_REPORT", report: lastReport });
-    if (!formatted || !formatted.ok) throw new Error(formatted && formatted.error || "Could not format report.");
-    const name = `WindowPorter/Restore-Report__${WP_CORE.localTimestamp(new Date())}.txt`;
-    const response = await send({ type: "WP_DOWNLOAD_TEXT", filename: name, mime: "text/plain", content: formatted.text });
-    if (!response || !response.ok) throw new Error(response && response.error || "Could not export report.");
-    setStatus("Restore report exported.", "success");
-  } catch (error) { setStatus(error.message || String(error), "error"); }
-});
 
 async function loadSafety() {
   try {
@@ -581,7 +608,6 @@ async function loadSafety() {
     safetyKeep.value = settings.safetyKeep;
 
     if (count > 0) {
-      if (restoreLatest) restoreLatest.disabled = false;
       if (restoreLatest) restoreLatest.disabled = false;
       latestSafety.textContent = `${count} safety snapshot${count !== 1 ? "s" : ""} retained.`;
       
@@ -620,7 +646,6 @@ async function loadSafety() {
       }
     } else {
       latestSafety.textContent = "No safety snapshot yet.";
-      if (restoreLatest) restoreLatest.disabled = true;
       if (restoreLatest) restoreLatest.disabled = true;
       if (document.getElementById("snapshotListContainer")) {
         document.getElementById("snapshotListContainer").innerHTML = "";
