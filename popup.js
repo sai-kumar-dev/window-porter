@@ -37,7 +37,7 @@ const invertRestore = $("invertRestore");
 const toggleRestoreDetails = $("toggleRestoreDetails");
 const duplicatePolicy = $("duplicatePolicy");
 const restoreGeometry = $("restoreGeometry");
-const restoreButton = $("restoreButton");
+
 const exportImportedTxt = $("exportImportedTxt");
 const exportImportedHtml = $("exportImportedHtml");
 
@@ -278,8 +278,8 @@ function updateRestoreParentStates() {
   const total = restoreTabCheckboxes().length;
   const chosen = restoreSelectionToggle.checked ? checkedRestoreRefs().length : total;
   restoreSelectionCount.textContent = `${chosen} / ${total} tabs selected`;
-  restoreButton.disabled = !importedSession || chosen === 0;
-  restoreButton.textContent = importedSession ? `Restore ${chosen} tab${chosen === 1 ? "" : "s"}` : "Restore session";
+  if(previewRestoreButton) previewRestoreButton.disabled = !importedSession || chosen === 0;
+  if(previewRestoreButton) previewRestoreButton.textContent = importedSession ? `Restore ${chosen} tab${chosen === 1 ? "" : "s"}` : "Restore session";
   applyTreeFilter(restoreTree, restoreSearch.value, restoreFilter.value);
 }
 
@@ -321,14 +321,14 @@ function setImportedSession(session, label) {
   renderSessionMeta();
   renderCompatibility();
   renderRestoreTree();
-  restoreButton.disabled = false;
+  if(previewRestoreButton) previewRestoreButton.disabled = false;
   clearStatus();
 }
 
 sessionFile.addEventListener("change", async () => {
   importedSession = null;
   inspectPanel.classList.add("hidden");
-  restoreButton.disabled = true;
+  if(previewRestoreButton) previewRestoreButton.disabled = true;
   const file = sessionFile.files && sessionFile.files[0];
   if (!file) { fileSummary.textContent = "Nothing selected"; restoreBadge.textContent = "no file"; return; }
   try {
@@ -386,72 +386,270 @@ exportImportedHtml.addEventListener("click", () => downloadImported("html").then
 document.querySelectorAll('input[name="restoreMode"]').forEach((radio) => radio.addEventListener("change", () => {
   const mode = selectedValue("restoreMode");
   duplicatePolicy.disabled = mode === "new-window";
-  if (mode === "new-window") duplicatePolicy.value = "keep";
+  if (mode === "new-window") duplicatePolicy.value = "create-all";
 }));
 
-restoreButton.addEventListener("click", async () => {
-  if (!importedSession) return;
-  clearStatus();
-  let session;
-  try { session = sessionForCurrentRestoreSelection(); }
-  catch (error) { setStatus(error.message, "error"); return; }
-  const validation = WP_CORE.validateSession(session);
-  if (!validation.ok) { setStatus(validation.errors.join(" "), "error"); return; }
-  const mode = selectedValue("restoreMode");
-  const counts = validation.counts;
-  if (counts.tabs > 500 && !confirm(`This selection contains ${counts.tabs} tabs. Restore them now?`)) return;
-  if (mode === "replace-current" && !confirm("Replace Current Window will close current tabs after replacement tabs are safely created/reused. Continue?")) return;
 
-  restoreButton.disabled = true;
-  const oldText = restoreButton.textContent;
-  restoreButton.textContent = "Restoring…";
-  try {
-    const response = await send({ type: "WP_RESTORE", session, options: { mode, duplicatePolicy: duplicatePolicy.value, restoreGeometry: restoreGeometry.checked } });
-    if (!response || !response.ok) throw new Error(response && response.error || "Restore failed.");
-    lastReport = response.report;
-    renderReport(lastReport);
-    setStatus(`Restore complete: ${lastReport.createdTabs} created, ${lastReport.reusedTabs} reused, ${lastReport.skippedDuplicates} skipped.${lastReport.warnings.length ? ` ${lastReport.warnings.length} warning(s).` : ""}`, "success");
-  } catch (error) { setStatus(error.message || String(error), "error"); }
-  finally { restoreButton.disabled = false; restoreButton.textContent = oldText; updateRestoreParentStates(); }
-});
+let currentPlan = null;
+let manualTargetOverrides = {};
+const previewRestoreButton = document.getElementById("previewRestoreButton");
+const executeRestoreButton = document.getElementById("executeRestoreButton");
+const restorePlanPanel = document.getElementById("restorePlanPanel");
+const restorePlanSummary = document.getElementById("restorePlanSummary");
+const restorePlanWindows = document.getElementById("restorePlanWindows");
 
-function renderReport(report) {
-  reportPanel.classList.remove("hidden");
-  const cells = [
-    [report.requestedTabs, "Requested"], [report.createdTabs, "Created"], [report.reusedTabs, "Reused"], [report.skippedDuplicates, "Skipped"],
-    [report.recoveryTabs, "Recovery tabs"], [report.requestedGroups, "Groups requested"], [report.groupsCreated, "Groups created"], [report.groupMetadataRestored, "Group metadata"]
-  ];
-  reportSummary.innerHTML = cells.map(([v, l]) => `<div class="report-item"><strong>${esc(v)}</strong><span>${esc(l)}</span></div>`).join("");
-  reportWarnings.innerHTML = report.warnings && report.warnings.length ? `<strong>Warnings (${report.warnings.length})</strong><ul>${report.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "No warnings. Restore matched the available target-browser capabilities.";
+function invalidatePlan(clearOverrides = true) {
+  if (clearOverrides) manualTargetOverrides = {};
+  currentPlan = null;
+  if (refreshRestorePlan) refreshRestorePlan.addEventListener("click", () => { if (previewRestoreButton) previewRestoreButton.click(); });
+
+if (executeRestoreButton) executeRestoreButton.classList.add("hidden");
+  if (previewRestoreButton) previewRestoreButton.classList.remove("hidden");
+  if (restorePlanPanel && !restorePlanPanel.classList.contains("hidden")) {
+    restorePlanSummary.innerHTML = '<span style="color: var(--danger);">Plan is outdated. Please preview again.</span>';
+    restorePlanWindows.innerHTML = "";
+  }
 }
 
-exportReport.addEventListener("click", async () => {
-  if (!lastReport) return;
-  try {
-    const formatted = await send({ type: "WP_FORMAT_REPORT", report: lastReport });
-    if (!formatted || !formatted.ok) throw new Error(formatted && formatted.error || "Could not format report.");
-    const name = `WindowPorter/Restore-Report__${WP_CORE.localTimestamp(new Date())}.txt`;
-    const response = await send({ type: "WP_DOWNLOAD_TEXT", filename: name, mime: "text/plain", content: formatted.text });
-    if (!response || !response.ok) throw new Error(response && response.error || "Could not export report.");
-    setStatus("Restore report exported.", "success");
-  } catch (error) { setStatus(error.message || String(error), "error"); }
-});
+// Bind invalidation to all relevant state changes
+document.querySelectorAll('input[name="restoreMode"]').forEach(el => el.addEventListener("change", () => {
+  if (selectedValue("restoreMode") === "replace-current") {
+    const opts = duplicatePolicy.options;
+    for (let i = 0; i < opts.length; i++) {
+      if (opts[i].value === "skip") opts[i].disabled = true;
+    }
+    if (duplicatePolicy.value === "skip") duplicatePolicy.value = "reuse";
+  } else if (selectedValue("restoreMode") !== "new-window") {
+    const opts = duplicatePolicy.options;
+    for (let i = 0; i < opts.length; i++) {
+      if (opts[i].value === "skip") opts[i].disabled = false;
+    }
+  }
+  invalidatePlan();
+}));
+
+duplicatePolicy.addEventListener("change", invalidatePlan);
+
+if (previewRestoreButton) {
+  previewRestoreButton.addEventListener("click", async () => { 
+    const session = sessionForCurrentRestoreSelection();
+    if (!session) return;
+    const mode = selectedValue("restoreMode");
+    const policy = duplicatePolicy.value;
+    const overrides = Object.keys(manualTargetOverrides).length > 0 ? manualTargetOverrides : undefined;
+    const restoreGeom = typeof restoreGeometry !== "undefined" ? restoreGeometry.checked : false;
+    
+    previewRestoreButton.disabled = true;
+    previewRestoreButton.textContent = "Previewing...";
+    
+    try {
+      const response = await send({ type: "WP_PREVIEW_RESTORE", session, options: { mode, duplicatePolicy: policy, restoreGeometry: restoreGeom, targetOverrides: overrides } });
+      if (!response || !response.ok) throw new Error(response && response.error || "Failed to generate plan");
+      
+      currentPlan = response.plan;
+      renderPlan(currentPlan);
+      
+      executeRestoreButton.classList.remove("hidden");
+      previewRestoreButton.classList.add("hidden");
+    } catch (err) {
+      setStatus(err.message, "error");
+    } finally {
+      previewRestoreButton.disabled = false;
+      previewRestoreButton.textContent = "Preview restore";
+    }
+  });
+}
+
+function renderPlan(plan) {
+  if (!restorePlanPanel) return;
+  restorePlanPanel.classList.remove("hidden");
+  restorePlanSummary.innerHTML = `Target mode: <strong>${plan.mode}</strong> &middot; Duplicate policy: <strong>${plan.duplicatePolicy}</strong>`;
+  
+  let html = "";
+  for (let i = 0; i < plan.windows.length; i++) {
+    const w = plan.windows[i];
+    let warningHtml = "";
+    if (w.lowConfidence) warningHtml += '<span style="color: var(--danger); font-weight: bold;">Low confidence match</span><br/>';
+    if (w.ambiguous) warningHtml += '<span style="color: var(--danger); font-weight: bold;">Ambiguous match</span><br/>';
+    
+    let targetSelect = `<select class="plan-target-select" data-ordinal="${w.savedWindowOrdinal}">
+      <option value="new" ${w.targetId === "new" ? "selected" : ""}>New Window</option>
+      <option value="${plan.currentWindowId}" ${w.targetId === plan.currentWindowId ? "selected" : ""}>Current Window</option>
+    </select>`;
+    
+    html += `<div style="padding: 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg);">
+      <h4 style="margin: 0 0 5px 0;">Saved Window ${w.savedWindowOrdinal + 1} (${w.created + w.reused + w.skipped} tabs)</h4>
+      <div style="font-size: 0.9em; margin-bottom: 5px;">
+        Target: ${targetSelect}
+        (Similarity: ${Math.round(w.score * 100)}%)
+      </div>
+      <div style="font-size: 0.9em;">
+        Create: ${w.created} &middot; Reuse: ${w.reused} &middot; Skip: ${w.skipped}
+      </div>
+      ${warningHtml ? '<div style="margin-top: 5px; font-size: 0.85em;">' + warningHtml + '</div>' : ''}
+    </div>`;
+  }
+  
+  restorePlanWindows.innerHTML = html;
+  
+  // Bind target overrides
+  const selects = restorePlanWindows.querySelectorAll('.plan-target-select');
+  selects.forEach(sel => {
+     sel.addEventListener("change", (e) => {
+        const ordinal = parseInt(e.target.getAttribute("data-ordinal"));
+        const newTarget = e.target.value;
+        manualTargetOverrides[ordinal] = newTarget;
+        executeRestoreButton.classList.add("hidden");
+        setStatus("Target modified. Please refresh the plan before restoring.", "warning");
+     });
+  });
+}
+
+if (executeRestoreButton) {
+  executeRestoreButton.addEventListener("click", async () => {
+    if (!currentPlan) return;
+    if (currentPlan.windows.some(w => w.lowConfidence || w.ambiguous)) {
+      setStatus("Cannot execute: Please resolve ambiguous or low-confidence targets in the plan and click Refresh.", "error");
+      return;
+    }
+    const session = sessionForCurrentRestoreSelection();
+    if (!session) return;
+    
+    executeRestoreButton.disabled = true;
+    executeRestoreButton.textContent = "Executing...";
+    
+    try {
+      const response = await send({ type: "WP_EXECUTE_PLAN", session, plan: currentPlan, options: { mode: currentPlan.mode, duplicatePolicy: currentPlan.duplicatePolicy } });
+      if (!response || !response.ok) {
+        if (response && response.needsReplan) {
+          invalidatePlan(true);
+          throw new Error(response.error || "Browser state changed since this plan was generated. Review the refreshed plan before restoring.");
+        }
+        throw new Error(response && response.error || "Restore failed");
+      }
+      
+      
+      const lastReport = response.report || {
+        startedAt: currentPlan.generatedAt ? new Date(currentPlan.generatedAt).toLocaleString() : new Date().toLocaleString(),
+        mode: response.mode || currentPlan.mode,
+        createdTabs: response.created,
+        reusedTabs: response.reused,
+        skippedDuplicates: response.skipped,
+        warnings: response.warnings || [],
+        windowMappings: response.windowMappings || []
+      };
+      
+      renderReport(lastReport);
+      setStatus(`Restore complete: ${lastReport.createdTabs || 0} created, ${lastReport.reusedTabs || 0} reused, ${lastReport.skippedDuplicates || 0} skipped.${lastReport.warnings && lastReport.warnings.length ? ` ${lastReport.warnings.length} warning(s).` : ""}`, "success");
+
+      
+      if (typeof restoreOptions !== "undefined") restoreOptions.classList.add("hidden");
+      if (restorePlanPanel) restorePlanPanel.classList.add("hidden");
+      
+    } catch (err) {
+      setStatus(err.message, "error");
+    } finally {
+      executeRestoreButton.disabled = false;
+      executeRestoreButton.textContent = "Restore selection";
+    }
+  });
+}
+
+
+function renderReport(report) {
+  if (typeof reportPanel === "undefined") return;
+  reportPanel.classList.remove("hidden");
+  const cells = [
+    ["Mode", report.mode || "unknown"],
+    ["Created tabs", report.createdTabs || 0],
+    ["Reused tabs", report.reusedTabs || 0],
+    ["Skipped duplicates", report.skippedDuplicates || 0]
+  ];
+  
+  let html = "";
+  cells.forEach(c => {
+    html += `<div class="report-cell">
+      <div class="report-label">${c[0]}</div>
+      <div class="report-value">${c[1]}</div>
+    </div>`;
+  });
+  
+  if (reportSummary) reportSummary.innerHTML = html;
+  
+  if (reportWarnings) {
+    reportWarnings.innerHTML = "";
+    if (report.warnings && report.warnings.length > 0) {
+      reportWarnings.innerHTML = "<strong>Warnings:</strong><ul>" + report.warnings.map(w => `<li>${esc(w)}</li>`).join("") + "</ul>";
+      reportWarnings.classList.remove("hidden");
+    } else {
+      reportWarnings.classList.add("hidden");
+    }
+    
+    if (report.windowMappings && report.windowMappings.length > 0) {
+      let mappingHtml = "<strong>Window Mappings:</strong><ul>";
+      report.windowMappings.forEach(m => {
+        mappingHtml += `<li>Saved Window ${(m.savedWindowOrdinal || 0) + 1} &rarr; ${m.targetType === "new" ? "New Window" : "Current Window"}</li>`;
+      });
+      mappingHtml += "</ul>";
+      reportWarnings.innerHTML += mappingHtml;
+      reportWarnings.classList.remove("hidden");
+    }
+  }
+}
 
 async function loadSafety() {
   try {
     const response = await send({ type: "WP_GET_SAFETY" });
-    if (!response || !response.ok) throw new Error(response && response.error);
-    const safety = response.safety;
-    safetyEnabled.checked = Boolean(safety.settings.safetyEnabled);
-    safetyInterval.value = String(safety.settings.safetyIntervalMinutes || 60);
-    safetyKeep.value = String(safety.settings.safetyKeep || 5);
-    safetySummaryEl.textContent = safety.settings.safetyEnabled ? `On · every ${safety.settings.safetyIntervalMinutes}m` : "Off";
-    if (safety.latest) {
-      latestSafety.innerHTML = `<strong>Latest:</strong> ${esc(new Date(safety.latest.createdAt).toLocaleString())}<br>${safety.latest.meta.tabs} tabs · ${safety.latest.meta.windows} windows · ${safety.latest.meta.groups} groups · ${esc(safety.latest.reason)}`;
-      restoreLatest.disabled = false;
+    if (!response || !response.ok) throw new Error();
+    
+    const { settings, count, latest, snapshots } = response.safety;
+    safetyEnabled.checked = settings.safetyEnabled;
+    safetyInterval.value = settings.safetyIntervalMinutes;
+    safetyKeep.value = settings.safetyKeep;
+
+    if (count > 0) {
+      if (restoreLatest) restoreLatest.disabled = false;
+      latestSafety.textContent = `${count} safety snapshot${count !== 1 ? "s" : ""} retained.`;
+      
+      const container = document.getElementById("snapshotListContainer");
+      if (container) {
+         let html = "";
+         snapshots.forEach(s => {
+            const date = new Date(s.createdAt).toLocaleString();
+            let browser = "Unknown Browser";
+            if (s.generator && s.generator.browser) {
+              browser = `${s.generator.browser.name} ${s.generator.browser.version}`;
+            }
+            html += `<div style="border: 1px solid var(--border); padding: 8px; margin-bottom: 5px; border-radius: 4px;">
+              <div style="display:flex; justify-content: space-between;">
+                <strong>${date}</strong>
+                <button class="secondary-btn small-btn snapshot-inspect-btn" data-id="${s.id}">Inspect</button>
+              </div>
+              <div style="font-size: 0.9em; color: var(--text-light);">
+                ${browser} · ${s.meta.windows} window${s.meta.windows !== 1 ? "s" : ""} · ${s.meta.tabs} tab${s.meta.tabs !== 1 ? "s" : ""} (${s.reason})
+              </div>
+            </div>`;
+         });
+         container.innerHTML = html;
+         
+         Array.from(container.querySelectorAll(".snapshot-inspect-btn")).forEach(btn => {
+           btn.addEventListener("click", async (e) => {
+             const id = e.target.getAttribute("data-id");
+             try {
+                const response = await send({ type: "WP_GET_SAFETY_SESSION", id });
+                if (!response || !response.ok) throw new Error(response && response.error || "No safety snapshot available.");
+                setImportedSession(response.snapshot.session, `Safety snapshot · ${new Date(response.snapshot.createdAt).toLocaleString()}`);
+                setStatus("Snapshot loaded into Inspect & Restore. Nothing has been restored yet.", "success");
+             } catch (error) { setStatus(error.message || String(error), "error"); }
+           });
+         });
+      }
     } else {
       latestSafety.textContent = "No safety snapshot yet.";
-      restoreLatest.disabled = true;
+      if (restoreLatest) restoreLatest.disabled = true;
+      if (document.getElementById("snapshotListContainer")) {
+        document.getElementById("snapshotListContainer").innerHTML = "";
+      }
     }
   } catch {
     safetySummaryEl.textContent = "Unavailable";
